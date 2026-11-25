@@ -3,11 +3,15 @@ local PlayerClass = require(path.To.PlayerClass)
 local CardModule = require(path.To.CardModule)
 local gamePlayers = {}
 
+-- Create deck
+local deck = CardModule.CreateDeck()
+
 -- loops through all players and adds a PlayerClass
 for i = 1, #connectedPlayers do
     local player = PlayerClass.new(i)
-    for j = 1, startingNumberOfCards do
-        local card = CardModule.CreateCard()
+    local hand = CardModule.DealCards(deck, StartingDeal)
+    for j = 1, StartingDeal do
+        local card = hand[j]
         player:addCard(card)
     end
     table.insert(gamePlayers, player)
@@ -26,6 +30,7 @@ local turnPlayerNumber = 1
 local nextTurn = false
 local reverse = false
 local cardEffect = false
+local currentPlayer = gamePlayers[turnPlayerNumber]
 
 -- Moves over into the next players turn
 local function NextPlayerTurn()
@@ -47,7 +52,7 @@ end
 
 while gameOn == true do
 
-    local currentPlayer = gamePlayers[turnPlayerNumber]
+    currentPlayer = gamePlayers[turnPlayerNumber]
 
 -- Need to add a way to input Player selecting a card, GUI stuff
 -- Need some wait comand until a card becomes selected, so loop doesn't run continuously
@@ -68,6 +73,20 @@ while gameOn == true do
         end
     end
 
+-- Checks if a player won (not just current player since optional rule "jump-in")
+-- Option to end game on first to win or last to win
+    for i = 1, #gamePlayers do
+        local player = gamePlayers[i]
+        if player.handCount == 0 and firstWin == true then
+            gameOn = false 
+            nextTurn = false
+            cardEffect = false
+            break
+        else if player.handCount == 0 and firstWin == false then
+            table.remove(gamePlayers, i)
+        end
+    end
+
     -- Checks if turn player needs to be moved to next player
     if nextTurn == true then
         NextPlayerTurn()
@@ -77,7 +96,9 @@ while gameOn == true do
     if cardEffect == true do
         cardEffect = false
         if cardPlayed.Number == 10 then     -- reverse
-            reverse = true
+            reverse = not reverse
+            NextPlayerTurn()    -- There are two because NextPlayerTurn() was earlier called
+            NextPlayerTurn()
         end
 
         if cardPlayed.Number == 11 then     -- skip
@@ -87,7 +108,7 @@ while gameOn == true do
         if cardPlayed.Number == 12 then     -- +2
             local nextPlayer = gamePlayers[turnPlayerNumber]
                 for i = 1, 2 do
-                    local card = CardModule.CreateCard()
+                    local card = CardModule.DrawCard(deck)
                     nextPlayer:addCard(card)
                 end
             NextPlayerTurn()
@@ -102,7 +123,7 @@ while gameOn == true do
         if cardPlayed.Number == 14 then     -- Wild +4
             local nextPlayer = gamePlayers[turnPlayerNumber]
                 for i = 1, 4 do
-                    local card = CardModule.CreateCard()
+                    local card = CardModule.DrawCard(deck)
                     nextPlayer:addCard(card)
                 end
 
