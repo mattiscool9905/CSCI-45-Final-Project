@@ -36,7 +36,7 @@ local turnPlayerNumber = 1
 local nextTurn = false
 local reverse = false
 local cardEffect = false
-local currentPlayer = gamePlayers[turnPlayerNumber]
+local currentPlayer = 1
 
 -- Moves over into the next players turn
 local function NextPlayerTurn()
@@ -63,6 +63,14 @@ while gameOn == true do
 -- Need to add a way to input Player selecting a card, GUI stuff
 -- Need some wait comand until a card becomes selected, so loop doesn't run continuously
 -- (Player needs to set currentCard.selected = true)
+
+
+
+-- Sets canBePlayed for all cards in hand
+    for i = 1, currentPlayer.handCount do
+        local currentCard = currentPlayer.cardsInHand[i]
+        currentCard.canBePlayed = CardModule.CanPlayCard(currentCard, cardPlayed, activeColor)
+    end
 
 -- Checks through all of cards to see if one is both selected and canBePlayed
     for i = 1, currentPlayer.handCount do
@@ -123,17 +131,18 @@ while gameOn == true do
         if cardPlayed.Number == 13 then     -- Wild
 
         -- More GUI stuff for player to choose color 
-
+            activeColor =   -- Selected Color
         end
 
         if cardPlayed.Number == 14 then     -- Wild +4
             local nextPlayer = gamePlayers[turnPlayerNumber]
-                for i = 1, 4 do
-                    local card = CardModule.DrawCard(deck)
-                    nextPlayer:addCard(card)
-                end
+            for i = 1, 4 do
+                local card = CardModule.DrawCard(deck)
+                nextPlayer:addCard(card)
+            end
 
             -- Gap for player choosing color
+            activeColor =   -- Selected Color
 
             NextPlayerTurn()
         end
