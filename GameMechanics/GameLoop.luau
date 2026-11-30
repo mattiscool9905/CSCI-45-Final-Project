@@ -1,7 +1,13 @@
 local connectedPlayers = game:GetService("Players"):GetPlayers()
-local PlayerClass = require(path.To.PlayerClass)
-local CardModule = require(path.To.CardModule)
+local PlayerClass = require(script.Parent.PlayerClass)
+local CardModule = require(script.Parent.CardModule)
+local OptionalRules = require(script.Parent.OptionalRules)
 local gamePlayers = {}
+
+-- Load rule settings
+local rules = OptionalRules.make()
+local StartingDeal = rules.StartingDeal
+local firstWin = rules.firstWin
 
 -- Create deck
 local deck = CardModule.CreateDeck()
@@ -66,7 +72,7 @@ while gameOn == true do
             currentPlayer.handCount = #currentPlayer.cardsInHand
             cardPlayed = currentCard
             nextTurn = true
-            if cardPlayed.Number > 9 do
+            if cardPlayed.Number > 9 then
                 cardEffect = true
             end
             break
@@ -82,7 +88,7 @@ while gameOn == true do
             nextTurn = false
             cardEffect = false
             break
-        else if player.handCount == 0 and firstWin == false then
+        elseif player.handCount == 0 and firstWin == false then
             table.remove(gamePlayers, i)
         end
     end
@@ -93,7 +99,7 @@ while gameOn == true do
     end
 
     -- Card effects
-    if cardEffect == true do
+    if cardEffect == true then
         cardEffect = false
         if cardPlayed.Number == 10 then     -- reverse
             reverse = not reverse
