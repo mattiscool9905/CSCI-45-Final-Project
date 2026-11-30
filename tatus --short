@@ -1,0 +1,199 @@
+[1mdiff --git a/GameMechanics/CardModule.luau b/GameMechanics/CardModule.luau[m
+[1mindex 784f6ad..89566f8 100644[m
+[1m--- a/GameMechanics/CardModule.luau[m
+[1m+++ b/GameMechanics/CardModule.luau[m
+[36m@@ -1,3 +1,4 @@[m
+[32m+[m
+ -- UNO Card System[m
+ [m
+ local CardModule = {}[m
+[36m@@ -7,11 +8,12 @@[m [mCardModule.Colors = {[m
+     "Red",[m
+     "Blue",[m
+     "Green",[m
+[31m-    "Yellow",[m
+[32m+[m[32m    "Yellow"[m
+ }[m
+ [m
+[31m---[[Number meanings[m
+[31m-0-9: regualr numbers[m
+[32m+[m[32m--[[[m
+[32m+[m[32mNumber meanings:[m
+[32m+[m[32m0-9: regular cards[m
+ 10: reverse[m
+ 11: skip[m
+ 12: +2[m
+[36m@@ -19,24 +21,164 @@[m [mCardModule.Colors = {[m
+ 14: wild +4[m
+ ]][m
+ [m
+[31m--- Create a card[m
+[32m+[m[32m-- Makes a card with the same properties used by the game[m
+[32m+[m[32mlocal function MakeCard(color, number)[m
+[32m+[m[32m    return {[m
+[32m+[m[32m        Color = color,[m
+[32m+[m[32m        Number = number,[m
+[32m+[m[32m        canBePlayed = false,[m
+[32m+[m[32m        selected = false[m
+[32m+[m[32m    }[m
+[32m+[m[32mend[m
+[32m+[m
+[32m+[m[32m-- Creates a random card[m
+[32m+[m[32m-- Keeping this so other scripts can call CreateCard()[m
+ function CardModule.CreateCard()[m
+     local colorIndex = math.random(1, #CardModule.Colors)[m
+     local color = CardModule.Colors[colorIndex][m
+     local number = math.random(0, 14)[m
+ [m
+     if number >= 13 then[m
+[31m-    color = "Wild"[m
+[32m+[m[32m        color = "Wild"[m
+     end[m
+ [m
+[31m-    local card = {[m
+[31m-        Color = color,[m
+[31m-        Number = number,[m
+[31m-        canBePlayed = false,[m
+[31m-        selected = false[m
+[31m-    }[m
+[32m+[m[32m    return MakeCard(color, number)[m
+[32m+[m[32mend[m
+[32m+[m
+[32m+[m[32m-- Creates a full 108-card deck[m
+[32m+[m[32m-- Each color has one 0 and two of every other card[m
+[32m+[m[32mfunction CardModule.CreateDeck()[m
+[32m+[m[32m    local deck = {}[m
+[32m+[m
+[32m+[m[32m    for _, color in ipairs(CardModule.Colors) do[m
+[32m+[m[32m        table.insert(deck, MakeCard(color, 0))[m
+[32m+[m
+[32m+[m[32m        -- Regular number cards[m
+[32m+[m[32m        for number = 1, 9 do[m
+[32m+[m[32m            for i = 1, 2 do[m
+[32m+[m[32m                table.insert(deck, MakeCard(color, number))[m
+[32m+[m[32m            end[m
+[32m+[m[32m        end[m
+[32m+[m
+[32m+[m[32m        -- Reverse, skip, and +2 cards[m
+[32m+[m[32m        for number = 10, 12 do[m
+[32m+[m[32m            for i = 1, 2 do[m
+[32m+[m[32m                table.insert(deck, MakeCard(color, number))[m
+[32m+[m[32m            end[m
+[32m+[m[32m        end[m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    -- Four wild cards and four wild +4 cards[m
+[32m+[m[32m    for number = 13, 14 do[m
+[32m+[m[32m        for i = 1, 4 do[m
+[32m+[m[32m            table.insert(deck, MakeCard("Wild", number))[m
+[32m+[m[32m        end[m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    return deck[m
+[32m+[m[32mend[m
+[32m+[m
+[32m+[m[32m-- Shuffles the cards in the deck[m
+[32m+[m[32m-- Changes the original deck instead of making a new one[m
+[32m+[m[32mfunction CardModule.ShuffleDeck(deck)[m
+[32m+[m[32m    for i = #deck, 2, -1 do[m
+[32m+[m[32m        local j = math.random(1, i)[m
+[32m+[m[32m        deck[i], deck[j] = deck[j], deck[i][m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    return deck[m
+[32m+[m[32mend[m
+[32m+[m
+[32m+[m[32m-- Takes one card from the deck[m
+[32m+[m[32m-- Returns nil if the deck is empty[m
+[32m+[m[32mfunction CardModule.DrawCard(deck)[m
+[32m+[m[32m    if #deck == 0 then[m
+[32m+[m[32m        return nil[m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    return table.remove(deck)[m
+[32m+[m[32mend[m
+[32m+[m
+[32m+[m[32m-- Gives a player a starting hand[m
+[32m+[m[32m-- We can use 7 as the amount when the game starts[m
+[32m+[m[32mfunction CardModule.DealCards(deck, amount)[m
+[32m+[m[32m    local hand = {}[m
+[32m+[m
+[32m+[m[32m    for i = 1, amount do[m
+[32m+[m[32m        local card = CardModule.DrawCard(deck)[m
+[32m+[m
+[32m+[m[32m        if card == nil then[m
+[32m+[m[32m            break[m
+[32m+[m[32m        end[m
+[32m+[m
+[32m+[m[32m        table.insert(hand, card)[m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    return hand[m
+[32m+[m[32mend[m
+[32m+[m
+[32m+[m[32m-- Checks if a card matches the current card[m
+[32m+[m[32m-- activeColor is used when someone chooses a wild color[m
+[32m+[m[32mfunction CardModule.CanPlayCard(card, topCard, activeColor)[m
+[32m+[m[32m    if not card or not topCard then[m
+[32m+[m[32m        return false[m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    -- Wild cards can be played on any color for now[m
+[32m+[m[32m    if card.Number == 13 or card.Number == 14 then[m
+[32m+[m[32m        return true[m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    local currentColor = activeColor or topCard.Color[m
+[32m+[m
+[32m+[m[32m    -- Match by color[m
+[32m+[m[32m    if card.Color == currentColor then[m
+[32m+[m[32m        return true[m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    -- Match by number or action type[m
+[32m+[m[32m    if topCard.Number < 13[m
+[32m+[m[32m        and card.Number == topCard.Number then[m
+[32m+[m[32m        return true[m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    return false[m
+[32m+[m[32mend[m
+[32m+[m
+[32m+[m[32m-- Checks for reverse, skip, or +2[m
+[32m+[m[32m-- The effects themselves will be handled in GameLoop[m
+[32m+[m[32mfunction CardModule.IsSpecialCard(card)[m
+[32m+[m[32m    if not card then[m
+[32m+[m[32m        return false[m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    return card.Number >= 10 and card.Number <= 12[m
+[32m+[m[32mend[m
+[32m+[m
+[32m+[m[32m-- Checks if the card is wild or wild +4[m
+[32m+[m[32mfunction CardModule.IsWildCard(card)[m
+[32m+[m[32m    if not card then[m
+[32m+[m[32m        return false[m
+[32m+[m[32m    end[m
+[32m+[m
+[32m+[m[32m    return card.Number == 13 or card.Number == 14[m
+[32m+[m[32mend[m
+[32m+[m
+[32m+[m[32m-- Updates whether a card can currently be played[m
+[32m+[m[32m-- Useful when updating the player's hand[m
+[32m+[m[32mfunction CardModule.UpdatePlayableCards(hand, topCard, activeColor)[m
+[32m+[m[32m    for _, card in ipairs(hand) do[m
+[32m+[m[32m        card.canBePlayed = CardModule.CanPlayCard([m
+[32m+[m[32m            card,[m
+[32m+[m[32m            topCard,[m
+[32m+[m[32m            activeColor[m
+[32m+[m[32m        )[m
+[32m+[m[32m    end[m
+[32m+[m[32mend[m
+ [m
+[31m-    return card[m
+[32m+[m[32m-- Returns the number of cards left[m
+[32m+[m[32mfunction CardModule.GetDeckSize(deck)[m
+[32m+[m[32m    return #deck[m
+ end[m
+ [m
+ return CardModule[m
