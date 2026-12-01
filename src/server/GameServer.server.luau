@@ -13,6 +13,7 @@ local BOT_WAIT = 10         -- seconds to wait for more players before adding bo
 local BOT_THINK_TIME = 1.5  -- seconds a bot "thinks" before moving
 local UNO_GRACE = 3         -- seconds to call UNO after dropping to 1 card
 local BOT_UNO_CHANCE = 0.85 -- how often bots remember to call UNO
+local TURN_TIME = 15        -- seconds a real player has to move
 
 -- RemoteEvents (how clients and the server talk)
 local remotes = Instance.new("Folder")
@@ -38,8 +39,9 @@ local topCard = nil
 local activeColor = nil
 local seats = {} -- each seat = { name, player (nil for bot), isBot, calledUno, data = PlayerClass }
 local turn = 1
-local direction = 1 -- 1 = forward, -1 = reversed
-local turnId = 0    -- changes every turn so old bot timers know to stop
+local direction = 1    -- 1 = forward, -1 = reversed
+local turnId = 0       -- changes every turn so old timers know to stop
+local turnDeadline = 0 -- server time when the current turn runs out
 local gameOn = false
 local winnerName = nil
 
@@ -76,6 +78,12 @@ local function nextIndex(steps)
 	return ((turn - 1 + direction * steps) % #seats) + 1
 end
 
+-- Starts a fresh turn: new id (cancels old timers) and a new deadline
+local function newTurn()
+	turnId += 1
+	turnDeadline = workspace:GetServerTimeNow() + TURN_TIME
+end
+
 -- Shows a short banner on everyone's screen
 local function announce(text)
 	AnnounceEvent:FireAllClients(text)
@@ -97,6 +105,8 @@ local function sendState()
 			activeColor = activeColor,
 			turnName = (gameOn and seats[turn]) and seats[turn].name or "",
 			yourTurn = gameOn and index == turn,
+			turnDeadline = turnDeadline,
+			turnTime = TURN_TIME,
 			players = summary,
 			gameOn = gameOn,
 			winner = winnerName,
@@ -149,7 +159,7 @@ local function startGame()
 	activeColor = topCard.Color
 	turn = 1
 	direction = 1
-	turnId += 1
+	newTurn()
 	winnerName = nil
 	gameOn = true
 
@@ -161,7 +171,7 @@ end
 -- Moves to the next player (or skips one)
 local function endTurn(skipNext)
 	turn = nextIndex(skipNext and 2 or 1)
-	turnId += 1
+	newTurn()
 	sendState()
 	scheduleBot()
 end
@@ -263,17 +273,26 @@ local function botTakeTurn(seat)
 	drawCard(seat)
 end
 
--- If it's a bot's turn, have it move after a short pause
+-- Bots move after a short pause; real players auto-draw if their time runs out
 scheduleBot = function()
 	local seat = seats[turn]
-	if not (gameOn and seat and seat.isBot) then return end
+	if not (gameOn and seat) then return end
 
 	local myTurnId = turnId
-	task.delay(BOT_THINK_TIME, function()
-		if gameOn and turnId == myTurnId then
-			botTakeTurn(seat)
-		end
-	end)
+	if seat.isBot then
+		task.delay(BOT_THINK_TIME, function()
+			if gameOn and turnId == myTurnId then
+				botTakeTurn(seat)
+			end
+		end)
+	else
+		task.delay(TURN_TIME, function()
+			if gameOn and turnId == myTurnId then
+				announce("Time's up!")
+				drawCard(seat)
+			end
+		end)
+	end
 end
 
 -- A real player tries to play a card
@@ -330,7 +349,7 @@ Players.PlayerRemoving:Connect(function(player)
 		return
 	end
 
-	turnId += 1
+	newTurn()
 	sendState()
 	scheduleBot()
 end)

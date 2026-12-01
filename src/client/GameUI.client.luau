@@ -2,17 +2,21 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local PlayCardEvent = remotes:WaitForChild("PlayCard")
 local DrawCardEvent = remotes:WaitForChild("DrawCard")
+local CallUnoEvent = remotes:WaitForChild("CallUno")
 local UpdateGameEvent = remotes:WaitForChild("UpdateGame")
+local AnnounceEvent = remotes:WaitForChild("Announce")
 local CardModule = require(ReplicatedStorage:WaitForChild("GameMechanics"):WaitForChild("CardModule"))
 
 -- Style
 local FONT = Enum.Font.FredokaOne
 local TABLE_COLOR = Color3.fromRGB(27, 42, 58)
+local PANEL_COLOR = Color3.fromRGB(15, 25, 35)
 local ACCENT = Color3.fromRGB(255, 214, 10)
 local WHITE = Color3.new(1, 1, 1)
 local CARD_COLORS = {
@@ -49,6 +53,16 @@ local function label(props)
 	props.TextScaled = true
 	props.TextColor3 = props.TextColor3 or WHITE
 	return new("TextLabel", props)
+end
+
+-- Small pop animation (used for the top card and banners)
+local function pop(guiObject)
+	local oldScale = guiObject:FindFirstChildOfClass("UIScale")
+	if oldScale then
+		oldScale:Destroy()
+	end
+	local scale = new("UIScale", { Scale = 1.25, Parent = guiObject })
+	TweenService:Create(scale, TweenInfo.new(0.2, Enum.EasingStyle.Back), { Scale = 1 }):Play()
 end
 
 -- Builds one card
@@ -173,6 +187,22 @@ local turnLabel = label({
 	Parent = background,
 })
 
+-- Turn timer bar (only shows on your turn)
+local timerBack = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.685),
+	Size = UDim2.fromScale(0.25, 0.014),
+	BackgroundColor3 = PANEL_COLOR,
+	Visible = false,
+	Parent = background,
+}, { new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+
+local timerFill = new("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = ACCENT,
+	Parent = timerBack,
+}, { new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+
 -- Your hand along the bottom
 local handFrame = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 1),
@@ -190,12 +220,45 @@ local handLayout = new("UIListLayout", {
 	Parent = handFrame,
 })
 
+-- UNO! button (shows up when you're down to 2 cards or fewer)
+local unoButton = new("TextButton", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.85, 0.42),
+	Size = UDim2.fromScale(0.2, 0.2),
+	BackgroundColor3 = CARD_COLORS.Red,
+	Font = FONT,
+	Text = "UNO!",
+	TextScaled = true,
+	TextColor3 = WHITE,
+	Visible = false,
+	ZIndex = 40,
+	Parent = background,
+}, {
+	new("UICorner", { CornerRadius = UDim.new(1, 0) }),
+	new("UIStroke", { Color = WHITE, Thickness = 4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+	new("UIAspectRatioConstraint", { AspectRatio = 1, DominantAxis = Enum.DominantAxis.Height }),
+	new("UIPadding", {
+		PaddingTop = UDim.new(0.22, 0),
+		PaddingBottom = UDim.new(0.22, 0),
+		PaddingLeft = UDim.new(0.12, 0),
+		PaddingRight = UDim.new(0.12, 0),
+	}),
+})
+
+-- Gentle pulse so the UNO! button grabs attention
+local unoPulse = new("UIScale", { Parent = unoButton })
+TweenService:Create(
+	unoPulse,
+	TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+	{ Scale = 1.12 }
+):Play()
+
 -- Color picker for wild cards
 local colorPicker = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.42),
 	Size = UDim2.fromScale(0.5, 0.2),
-	BackgroundColor3 = Color3.fromRGB(15, 25, 35),
+	BackgroundColor3 = PANEL_COLOR,
 	Visible = false,
 	ZIndex = 50,
 	Parent = background,
@@ -230,6 +293,25 @@ for _, colorName in ipairs(CardModule.Colors) do
 	end)
 end
 
+-- Banner for "UNO!" calls, penalties, and "Time's up!"
+local banner = label({
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.42),
+	Size = UDim2.fromScale(0.7, 0.12),
+	Text = "",
+	TextColor3 = ACCENT,
+	TextTransparency = 1,
+	ZIndex = 60,
+	Parent = background,
+})
+local bannerStroke = new("UIStroke", {
+	Color = Color3.fromRGB(20, 20, 20),
+	Thickness = 3,
+	Transparency = 1,
+	Parent = banner,
+})
+local bannerToken = 0
+
 -- Full-screen message (waiting / winner)
 local overlay = new("Frame", {
 	Size = UDim2.fromScale(1, 1),
@@ -245,12 +327,6 @@ local overlayText = label({
 	Text = "Waiting...",
 	Parent = overlay,
 })
-
--- Small pop animation when the top card changes
-local function pop(guiObject)
-	local scale = new("UIScale", { Scale = 1.25, Parent = guiObject })
-	TweenService:Create(scale, TweenInfo.new(0.2, Enum.EasingStyle.Back), { Scale = 1 }):Play()
-end
 
 local function render()
 	if not state then
@@ -304,7 +380,7 @@ local function render()
 		if info.name ~= player.Name then
 			local chip = new("Frame", {
 				Size = UDim2.fromScale(0.25, 1),
-				BackgroundColor3 = Color3.fromRGB(15, 25, 35),
+				BackgroundColor3 = PANEL_COLOR,
 				Parent = opponentsBar,
 			}, {
 				new("UICorner", { CornerRadius = UDim.new(0.3, 0) }),
@@ -399,6 +475,7 @@ local function render()
 	end
 end
 
+-- Buttons
 drawPile.Activated:Connect(function()
 	if state and state.yourTurn then
 		colorPicker.Visible = false
@@ -407,6 +484,12 @@ drawPile.Activated:Connect(function()
 	end
 end)
 
+unoButton.Activated:Connect(function()
+	CallUnoEvent:FireServer()
+	unoButton.Visible = false
+end)
+
+-- Server events
 UpdateGameEvent.OnClientEvent:Connect(function(newState)
 	state = newState
 	if not state.yourTurn then
@@ -414,6 +497,36 @@ UpdateGameEvent.OnClientEvent:Connect(function(newState)
 		colorPicker.Visible = false
 	end
 	render()
+end)
+
+AnnounceEvent.OnClientEvent:Connect(function(text)
+	bannerToken += 1
+	local myToken = bannerToken
+
+	banner.Text = text
+	banner.TextTransparency = 0
+	bannerStroke.Transparency = 0
+	pop(banner)
+
+	-- Fade out after a moment (unless a newer banner replaced it)
+	task.delay(1.6, function()
+		if bannerToken == myToken then
+			TweenService:Create(banner, TweenInfo.new(0.4), { TextTransparency = 1 }):Play()
+			TweenService:Create(bannerStroke, TweenInfo.new(0.4), { Transparency = 1 }):Play()
+		end
+	end)
+end)
+
+-- Turn timer: shrinks every frame, turning red when time is almost up
+RunService.RenderStepped:Connect(function()
+	if state and state.gameOn and state.yourTurn and state.turnDeadline then
+		local left = math.clamp((state.turnDeadline - workspace:GetServerTimeNow()) / state.turnTime, 0, 1)
+		timerBack.Visible = true
+		timerFill.Size = UDim2.fromScale(left, 1)
+		timerFill.BackgroundColor3 = (left < 0.3) and CARD_COLORS.Red or ACCENT
+	else
+		timerBack.Visible = false
+	end
 end)
 
 -- Re-fit the hand when the screen size changes (rotating a phone, resizing the window)
