@@ -14,7 +14,7 @@ local AnnounceEvent = remotes:WaitForChild("Announce")
 local CardModule = require(ReplicatedStorage:WaitForChild("GameMechanics"):WaitForChild("CardModule"))
 
 -- Style
-local FONT = Enum.Font.FredokaOne
+local FONT = Enum.Font.LuckiestGuy
 local TABLE_TOP = Color3.fromRGB(38, 58, 80)
 local TABLE_BOTTOM = Color3.fromRGB(18, 28, 40)
 local PANEL_COLOR = Color3.fromRGB(15, 25, 35)
