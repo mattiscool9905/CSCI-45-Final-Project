@@ -15,8 +15,10 @@ local CardModule = require(ReplicatedStorage:WaitForChild("GameMechanics"):WaitF
 
 -- Style
 local FONT = Enum.Font.FredokaOne
-local TABLE_COLOR = Color3.fromRGB(27, 42, 58)
+local TABLE_TOP = Color3.fromRGB(38, 58, 80)
+local TABLE_BOTTOM = Color3.fromRGB(18, 28, 40)
 local PANEL_COLOR = Color3.fromRGB(15, 25, 35)
+local CARD_BACK_COLOR = Color3.fromRGB(45, 62, 80)
 local ACCENT = Color3.fromRGB(255, 214, 10)
 local WHITE = Color3.new(1, 1, 1)
 local CARD_COLORS = {
@@ -28,9 +30,22 @@ local CARD_COLORS = {
 }
 local SYMBOLS = { [10] = "⇄", [11] = "⊘", [12] = "+2", [13] = "W", [14] = "+4" }
 
+-- Built-in Roblox sounds (no uploads needed)
+local SOUND_IDS = {
+	play = "rbxasset://sounds/swoosh.wav",
+	draw = "rbxasset://sounds/pageturn.wav",
+	turn = "rbxasset://sounds/electronicpingshort.wav",
+	uno = "rbxasset://sounds/snap.wav",
+	oops = "rbxasset://sounds/uuhhh.mp3",
+	timeUp = "rbxasset://sounds/bass.wav",
+	win = "rbxasset://sounds/victory.wav",
+	lose = "rbxasset://sounds/bass.wav",
+	click = "rbxasset://sounds/clickfast.wav",
+}
+
 local state = nil            -- latest game state from the server
 local pendingWildIndex = nil -- wild card waiting for a color choice
-local lastTopKey = nil       -- used to animate the top card when it changes
+local chipsByName = {}       -- opponent chips, used as animation targets
 
 -- Creates an instance, sets its properties, and adds children
 local function new(className, props, children)
@@ -55,17 +70,17 @@ local function label(props)
 	return new("TextLabel", props)
 end
 
--- Small pop animation (used for the top card and banners)
-local function pop(guiObject)
-	local oldScale = guiObject:FindFirstChildOfClass("UIScale")
-	if oldScale then
-		oldScale:Destroy()
+-- Pop animation: starts bigger, springs back to normal size
+local function pop(guiObject, startScale)
+	local old = guiObject:FindFirstChild("PopScale")
+	if old then
+		old:Destroy()
 	end
-	local scale = new("UIScale", { Scale = 1.25, Parent = guiObject })
-	TweenService:Create(scale, TweenInfo.new(0.2, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+	local scale = new("UIScale", { Name = "PopScale", Scale = startScale or 1.25, Parent = guiObject })
+	TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back), { Scale = 1 }):Play()
 end
 
--- Builds one card
+-- Builds one card face
 local function makeCard(card)
 	local button = new("TextButton", {
 		BackgroundColor3 = CARD_COLORS[card.Color] or CARD_COLORS.Wild,
@@ -115,6 +130,27 @@ local function makeCard(card)
 	return button
 end
 
+-- Builds the back of a card (draw pile and animations)
+local function makeCardBack()
+	local back = new("TextButton", {
+		BackgroundColor3 = CARD_BACK_COLOR,
+		Text = "",
+		AutoButtonColor = false,
+	}, {
+		new("UICorner", { CornerRadius = UDim.new(0.14, 0) }),
+		new("UIStroke", { Color = WHITE, Thickness = 3, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+		new("UIAspectRatioConstraint", { AspectRatio = 2 / 3, DominantAxis = Enum.DominantAxis.Height }),
+	})
+	label({
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0.6, 0.4),
+		Text = "+",
+		Parent = back,
+	})
+	return back
+end
+
 -- Screen setup
 local gui = new("ScreenGui", {
 	Name = "UnoUI",
@@ -124,11 +160,28 @@ local gui = new("ScreenGui", {
 	Parent = player:WaitForChild("PlayerGui"),
 })
 
+-- Sounds
+local sounds = {}
+for name, id in pairs(SOUND_IDS) do
+	sounds[name] = new("Sound", { SoundId = id, Volume = 0.6, Parent = gui })
+end
+
+local function playSound(name)
+	local sound = sounds[name]
+	if sound then
+		sound.TimePosition = 0
+		sound:Play()
+	end
+end
+
+-- Table with a soft top-to-bottom gradient
 local background = new("Frame", {
 	Size = UDim2.fromScale(1, 1),
-	BackgroundColor3 = TABLE_COLOR,
+	BackgroundColor3 = WHITE,
 	BorderSizePixel = 0,
 	Parent = gui,
+}, {
+	new("UIGradient", { Color = ColorSequence.new(TABLE_TOP, TABLE_BOTTOM), Rotation = 90 }),
 })
 
 -- Opponents along the top (kept below Roblox's top buttons)
@@ -157,26 +210,12 @@ local topCardSlot = new("Frame", {
 })
 
 -- Draw pile next to the top card
-local drawPile = new("TextButton", {
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.63, 0.42),
-	Size = UDim2.fromScale(0.3, 0.3),
-	BackgroundColor3 = Color3.fromRGB(45, 62, 80),
-	Text = "",
-	AutoButtonColor = true,
-	Parent = background,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(0.14, 0) }),
-	new("UIStroke", { Color = WHITE, Thickness = 3, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
-	new("UIAspectRatioConstraint", { AspectRatio = 2 / 3, DominantAxis = Enum.DominantAxis.Height }),
-})
-label({
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromScale(0.6, 0.4),
-	Text = "+",
-	Parent = drawPile,
-})
+local drawPile = makeCardBack()
+drawPile.AnchorPoint = Vector2.new(0.5, 0.5)
+drawPile.Position = UDim2.fromScale(0.63, 0.42)
+drawPile.Size = UDim2.fromScale(0.3, 0.3)
+drawPile.AutoButtonColor = true
+drawPile.Parent = background
 
 -- "Your turn" text
 local turnLabel = label({
@@ -285,6 +324,7 @@ for _, colorName in ipairs(CardModule.Colors) do
 	})
 
 	swatch.Activated:Connect(function()
+		playSound("click")
 		if pendingWildIndex then
 			PlayCardEvent:FireServer(pendingWildIndex, colorName)
 		end
@@ -312,6 +352,14 @@ local bannerStroke = new("UIStroke", {
 })
 local bannerToken = 0
 
+-- Layer for flying-card animations
+local fxLayer = new("Frame", {
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	ZIndex = 70,
+	Parent = background,
+})
+
 -- Full-screen message (waiting / winner)
 local overlay = new("Frame", {
 	Size = UDim2.fromScale(1, 1),
@@ -328,6 +376,44 @@ local overlayText = label({
 	Parent = overlay,
 })
 
+-- Center of a GUI object, measured from the top-left of the table
+local function centerOf(guiObject)
+	return guiObject.AbsolutePosition + guiObject.AbsoluteSize / 2 - background.AbsolutePosition
+end
+
+local function chipCenter(name)
+	local chip = chipsByName[name]
+	return chip and centerOf(chip) or centerOf(opponentsBar)
+end
+
+-- Flies a card (face up, or a card back if cardData is nil) between two points
+local function fly(cardData, fromPos, toPos, fromHeight, toHeight, delayTime, onDone)
+	task.delay(delayTime or 0, function()
+		local ghost = cardData and makeCard(cardData) or makeCardBack()
+		ghost.AnchorPoint = Vector2.new(0.5, 0.5)
+		ghost.Position = UDim2.fromOffset(fromPos.X, fromPos.Y)
+		ghost.Size = UDim2.fromOffset(fromHeight * 2 / 3, fromHeight)
+		ghost.Interactable = false
+		ghost.Parent = fxLayer
+
+		local tween = TweenService:Create(
+			ghost,
+			TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{
+				Position = UDim2.fromOffset(toPos.X, toPos.Y),
+				Size = UDim2.fromOffset(toHeight * 2 / 3, toHeight),
+			}
+		)
+		tween.Completed:Connect(function()
+			ghost:Destroy()
+			if onDone then
+				onDone()
+			end
+		end)
+		tween:Play()
+	end)
+end
+
 local function render()
 	if not state then
 		return
@@ -340,16 +426,11 @@ local function render()
 		top.AnchorPoint = Vector2.new(0.5, 0.5)
 		top.Position = UDim2.fromScale(0.5, 0.5)
 		top.Size = UDim2.fromScale(1, 1)
+		top.Interactable = false
 		local stroke = top:FindFirstChildWhichIsA("UIStroke")
 		stroke.Color = CARD_COLORS[state.activeColor] or WHITE
 		stroke.Thickness = 6
 		top.Parent = topCardSlot
-
-		local key = state.topCard.Color .. state.topCard.Number .. tostring(state.activeColor)
-		if key ~= lastTopKey then
-			pop(top)
-			lastTopKey = key
-		end
 	end
 
 	-- Draw pile only looks active on your turn
@@ -376,6 +457,7 @@ local function render()
 			child:Destroy()
 		end
 	end
+	chipsByName = {}
 	for _, info in ipairs(state.players or {}) do
 		if info.name ~= player.Name then
 			local chip = new("Frame", {
@@ -398,6 +480,7 @@ local function render()
 				Text = info.name .. "  " .. info.count,
 				Parent = chip,
 			})
+			chipsByName[info.name] = chip
 		end
 	end
 
@@ -454,9 +537,11 @@ local function render()
 			if not playable then
 				return
 			end
+			playSound("click")
 			if CardModule.IsWildCard(card) then
 				pendingWildIndex = i
 				colorPicker.Visible = true
+				pop(colorPicker, 0.8)
 			else
 				PlayCardEvent:FireServer(i)
 			end
@@ -475,9 +560,87 @@ local function render()
 	end
 end
 
+-- Compares the old and new state and plays animations for what changed
+local function topKey(s)
+	if not s.topCard then
+		return ""
+	end
+	return s.topCard.Color .. s.topCard.Number .. tostring(s.activeColor)
+end
+
+local function animateChanges(prev, cur)
+	local pileCenter = centerOf(drawPile)
+	local topCenter = centerOf(topCardSlot)
+	local bigHeight = topCardSlot.AbsoluteSize.Y
+	local handCenter = centerOf(handFrame)
+	local handHeight = handFrame.AbsoluteSize.Y * 0.85
+	local chipHeight = opponentsBar.AbsoluteSize.Y
+
+	-- New game: deal cards out from the pile
+	if not prev or not prev.gameOn then
+		if cur.gameOn then
+			handFrame.Visible = false
+			for k = 1, 7 do
+				fly(nil, pileCenter, handCenter, bigHeight, handHeight, (k - 1) * 0.06)
+			end
+			for name in pairs(chipsByName) do
+				fly(nil, pileCenter, chipCenter(name), bigHeight, chipHeight, 0.1)
+			end
+			playSound("draw")
+			task.delay(0.75, function()
+				handFrame.Visible = true
+			end)
+		end
+		return
+	end
+
+	if not cur.gameOn then
+		return
+	end
+
+	-- A card was played: fly it from whoever played it to the pile
+	if cur.topCard and topKey(prev) ~= topKey(cur) then
+		local fromPos = prev.yourTurn and handCenter or chipCenter(prev.turnName)
+		local fromHeight = prev.yourTurn and handHeight or chipHeight
+		topCardSlot.Visible = false
+		fly(cur.topCard, fromPos, topCenter, fromHeight, bigHeight, 0, function()
+			topCardSlot.Visible = true
+			local top = topCardSlot:FindFirstChildWhichIsA("GuiObject")
+			if top then
+				pop(top, 1.15)
+			end
+		end)
+		playSound("play")
+	end
+
+	-- Someone drew cards: fly card backs from the pile to them
+	local before = {}
+	for _, info in ipairs(prev.players or {}) do
+		before[info.name] = info.count
+	end
+
+	local anyDrawn = false
+	for _, info in ipairs(cur.players or {}) do
+		local gained = info.count - (before[info.name] or info.count)
+		if gained > 0 then
+			anyDrawn = true
+			local isMe = (info.name == player.Name)
+			local target = isMe and handCenter or chipCenter(info.name)
+			local height = isMe and handHeight or chipHeight
+			for k = 1, math.min(gained, 4) do
+				fly(nil, pileCenter, target, bigHeight, height, 0.15 + (k - 1) * 0.08)
+			end
+		end
+	end
+	if anyDrawn then
+		playSound("draw")
+	end
+end
+
 -- Buttons
 drawPile.Activated:Connect(function()
 	if state and state.yourTurn then
+		playSound("click")
 		colorPicker.Visible = false
 		pendingWildIndex = nil
 		DrawCardEvent:FireServer()
@@ -485,23 +648,48 @@ drawPile.Activated:Connect(function()
 end)
 
 unoButton.Activated:Connect(function()
+	playSound("click")
 	CallUnoEvent:FireServer()
 	unoButton.Visible = false
 end)
 
 -- Server events
 UpdateGameEvent.OnClientEvent:Connect(function(newState)
+	local prev = state
 	state = newState
+
 	if not state.yourTurn then
 		pendingWildIndex = nil
 		colorPicker.Visible = false
 	end
+
 	render()
+	animateChanges(prev, state)
+
+	-- Your turn just started
+	if state.yourTurn and not (prev and prev.yourTurn) then
+		playSound("turn")
+		pop(turnLabel, 1.3)
+	end
+
+	-- Someone just won
+	if state.winner and not (prev and prev.winner) then
+		playSound((state.winner == player.Name) and "win" or "lose")
+		pop(overlayText, 1.4)
+	end
 end)
 
 AnnounceEvent.OnClientEvent:Connect(function(text)
 	bannerToken += 1
 	local myToken = bannerToken
+
+	if string.find(text, "forgot") then
+		playSound("oops")
+	elseif string.find(text, "Time") then
+		playSound("timeUp")
+	elseif string.find(text, "UNO") then
+		playSound("uno")
+	end
 
 	banner.Text = text
 	banner.TextTransparency = 0
