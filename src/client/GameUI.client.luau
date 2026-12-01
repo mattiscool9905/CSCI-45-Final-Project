@@ -30,6 +30,7 @@ local CARD_COLORS = {
 }
 local SYMBOLS = { [10] = "⇄", [11] = "⊘", [12] = "+2", [13] = "W", [14] = "+4" }
 local CENTER_Y = 0.43 -- vertical position of the top card, draw pile, and popups
+local TROPHY = "🏆"
 
 -- Built-in Roblox sounds (no uploads needed)
 local SOUND_IDS = {
@@ -229,6 +230,17 @@ local turnLabel = label({
 	Parent = background,
 })
 
+-- Your wins this session (bottom-left, above your hand)
+local myWinsLabel = label({
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.fromScale(0.03, 0.64),
+	Size = UDim2.fromScale(0.15, 0.06),
+	Text = "",
+	TextColor3 = ACCENT,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Parent = background,
+})
+
 -- Turn timer bar (only shows on your turn)
 local timerBack = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
@@ -378,6 +390,14 @@ local overlayText = label({
 	Text = "Waiting...",
 	Parent = overlay,
 })
+local overlaySub = label({
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.57),
+	Size = UDim2.fromScale(0.3, 0.08),
+	Text = "",
+	TextColor3 = ACCENT,
+	Parent = overlay,
+})
 
 -- Center of a GUI object, measured from the top-left of the table
 local function centerOf(guiObject)
@@ -417,7 +437,7 @@ local function fly(cardData, fromPos, toPos, fromHeight, toHeight, delayTime, on
 	end)
 end
 
--- Builds one opponent's chip: fanned card backs, name, and a card-count badge
+-- Builds one opponent's chip: fanned card backs, name, card-count badge, and wins
 local function makeOpponentChip(info, isTurn)
 	local chip = new("Frame", {
 		Size = UDim2.fromScale(0.3, 1),
@@ -482,6 +502,17 @@ local function makeOpponentChip(info, isTurn)
 		Parent = badge,
 	})
 
+	-- Wins this session (only shows once they've won at least once)
+	if (info.wins or 0) > 0 then
+		label({
+			Position = UDim2.fromScale(0.82, 0.5),
+			Size = UDim2.fromScale(0.16, 0.4),
+			Text = TROPHY .. info.wins,
+			TextColor3 = ACCENT,
+			Parent = chip,
+		})
+	end
+
 	-- Pop the badge when their count changes
 	if lastCounts[info.name] and lastCounts[info.name] ~= info.count then
 		pop(badge, 1.4)
@@ -489,6 +520,16 @@ local function makeOpponentChip(info, isTurn)
 	lastCounts[info.name] = info.count
 
 	return chip
+end
+
+-- Looks up how many wins a player has from the state summary
+local function winsFor(name)
+	for _, info in ipairs(state.players or {}) do
+		if info.name == name then
+			return info.wins or 0
+		end
+	end
+	return 0
 end
 
 local function render()
@@ -523,6 +564,10 @@ local function render()
 	else
 		turnLabel.Text = ""
 	end
+
+	-- Your wins
+	local myWins = state.yourWins or 0
+	myWinsLabel.Text = (myWins > 0) and (TROPHY .. " " .. myWins) or ""
 
 	-- UNO! button shows when you're close to winning and haven't called it yet
 	local handCount = #(state.hand or {})
@@ -617,9 +662,11 @@ local function render()
 	if state.winner then
 		overlay.Visible = true
 		overlayText.Text = (state.winner == player.Name) and "You win!" or (state.winner .. " wins!")
+		overlaySub.Text = TROPHY .. " " .. winsFor(state.winner)
 	elseif not state.gameOn then
 		overlay.Visible = true
 		overlayText.Text = "Waiting..."
+		overlaySub.Text = ""
 	else
 		overlay.Visible = false
 	end
@@ -759,6 +806,10 @@ UpdateGameEvent.OnClientEvent:Connect(function(newState)
 	if state.winner and not (prev and prev.winner) then
 		playSound((state.winner == player.Name) and "win" or "lose")
 		pop(overlayText, 1.4)
+		pop(overlaySub, 1.6)
+		if state.winner == player.Name then
+			pop(myWinsLabel, 1.6)
+		end
 	end
 end)
 
