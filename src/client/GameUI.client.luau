@@ -119,6 +119,23 @@ local topCardSlot = new("Frame", {
 	Parent = background,
 })
 
+-- Your hand along the bottom
+local handFrame = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.fromScale(0.5, 0.97),
+	Size = UDim2.fromScale(0.94, 0.27),
+	BackgroundTransparency = 1,
+	Parent = background,
+})
+local handLayout = new("UIListLayout", {
+	FillDirection = Enum.FillDirection.Horizontal,
+	HorizontalAlignment = Enum.HorizontalAlignment.Center,
+	VerticalAlignment = Enum.VerticalAlignment.Bottom,
+	SortOrder = Enum.SortOrder.LayoutOrder,
+	Padding = UDim.new(0, 8),
+	Parent = handFrame,
+})
+
 local function render()
 	if not state then
 		return
@@ -136,9 +153,36 @@ local function render()
 		stroke.Thickness = 6
 		top.Parent = topCardSlot
 	end
+
+	-- Your hand
+	for _, child in ipairs(handFrame:GetChildren()) do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+
+	local cardWidth = handFrame.AbsoluteSize.Y * 0.85 * 2 / 3
+	for i, card in ipairs(state.hand or {}) do
+		local slot = new("Frame", {
+			Size = UDim2.new(0, cardWidth, 1, 0),
+			BackgroundTransparency = 1,
+			LayoutOrder = i,
+			ZIndex = i,
+			Parent = handFrame,
+		})
+
+		local button = makeCard(card)
+		button.Size = UDim2.fromScale(1, 0.85)
+		button.AnchorPoint = Vector2.new(0.5, 0)
+		button.Position = UDim2.fromScale(0.5, 0.15)
+		button.Parent = slot
+	end
 end
 
 UpdateGameEvent.OnClientEvent:Connect(function(newState)
 	state = newState
 	render()
 end)
+
+-- Re-fit the hand when the screen size changes (rotating a phone, resizing the window)
+handFrame:GetPropertyChangedSignal("AbsoluteSize"):Connect(render)
