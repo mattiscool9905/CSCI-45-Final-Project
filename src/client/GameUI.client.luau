@@ -46,6 +46,7 @@ local SOUND_IDS = {
 local state = nil            -- latest game state from the server
 local pendingWildIndex = nil -- wild card waiting for a color choice
 local chipsByName = {}       -- opponent chips, used as animation targets
+local newCards = {}          -- hand positions of cards you just drew (they glow)
 
 -- Creates an instance, sets its properties, and adds children
 local function new(className, props, children)
@@ -520,6 +521,14 @@ local function render()
 		button.Position = UDim2.fromScale(0.5, playable and 0 or 0.15) -- playable cards are lifted
 		button.Parent = slot
 
+		-- Glow on cards you just drew
+		if newCards[i] then
+			local stroke = button:FindFirstChildWhichIsA("UIStroke")
+			stroke.Color = ACCENT
+			stroke.Thickness = 5
+			TweenService:Create(stroke, TweenInfo.new(1.5), { Color = WHITE, Thickness = 3 }):Play()
+		end
+
 		-- Dim cards you can't play on your turn
 		if state.yourTurn and not playable then
 			new("Frame", {
@@ -661,6 +670,24 @@ UpdateGameEvent.OnClientEvent:Connect(function(newState)
 	if not state.yourTurn then
 		pendingWildIndex = nil
 		colorPicker.Visible = false
+	end
+
+	-- Figure out which cards in your hand are new since the last update
+	newCards = {}
+	if prev and prev.gameOn and state.gameOn then
+		local oldCounts = {}
+		for _, card in ipairs(prev.hand or {}) do
+			local key = card.Color .. card.Number
+			oldCounts[key] = (oldCounts[key] or 0) + 1
+		end
+		for i, card in ipairs(state.hand or {}) do
+			local key = card.Color .. card.Number
+			if (oldCounts[key] or 0) > 0 then
+				oldCounts[key] -= 1
+			else
+				newCards[i] = true
+			end
+		end
 	end
 
 	render()
