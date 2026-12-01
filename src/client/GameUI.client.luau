@@ -29,6 +29,7 @@ local CARD_COLORS = {
 	Wild = Color3.fromRGB(33, 33, 33),
 }
 local SYMBOLS = { [10] = "⇄", [11] = "⊘", [12] = "+2", [13] = "W", [14] = "+4" }
+local CENTER_Y = 0.43 -- vertical position of the top card, draw pile, and popups
 
 -- Built-in Roblox sounds (no uploads needed)
 local SOUND_IDS = {
@@ -47,6 +48,7 @@ local state = nil            -- latest game state from the server
 local pendingWildIndex = nil -- wild card waiting for a color choice
 local chipsByName = {}       -- opponent chips, used as animation targets
 local newCards = {}          -- hand positions of cards you just drew (they glow)
+local lastCounts = {}        -- each opponent's last card count (to pop the badge on change)
 
 -- Creates an instance, sets its properties, and adds children
 local function new(className, props, children)
@@ -189,7 +191,7 @@ local background = new("Frame", {
 local opponentsBar = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0),
 	Position = UDim2.new(0.5, 0, 0, 64),
-	Size = UDim2.fromScale(0.7, 0.08),
+	Size = UDim2.fromScale(0.8, 0.11),
 	BackgroundTransparency = 1,
 	Parent = background,
 }, {
@@ -197,14 +199,14 @@ local opponentsBar = new("Frame", {
 		FillDirection = Enum.FillDirection.Horizontal,
 		HorizontalAlignment = Enum.HorizontalAlignment.Center,
 		VerticalAlignment = Enum.VerticalAlignment.Center,
-		Padding = UDim.new(0.02, 0),
+		Padding = UDim.new(0.03, 0),
 	}),
 })
 
 -- Where the top card sits
 local topCardSlot = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.42),
+	Position = UDim2.fromScale(0.5, CENTER_Y),
 	Size = UDim2.fromScale(0.3, 0.3),
 	BackgroundTransparency = 1,
 	Parent = background,
@@ -213,7 +215,7 @@ local topCardSlot = new("Frame", {
 -- Draw pile next to the top card
 local drawPile = makeCardBack()
 drawPile.AnchorPoint = Vector2.new(0.5, 0.5)
-drawPile.Position = UDim2.fromScale(0.63, 0.42)
+drawPile.Position = UDim2.fromScale(0.63, CENTER_Y)
 drawPile.Size = UDim2.fromScale(0.3, 0.3)
 drawPile.AutoButtonColor = true
 drawPile.Parent = background
@@ -263,7 +265,7 @@ local handLayout = new("UIListLayout", {
 -- UNO! button (shows up when you're down to 2 cards or fewer)
 local unoButton = new("TextButton", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.85, 0.42),
+	Position = UDim2.fromScale(0.85, CENTER_Y),
 	Size = UDim2.fromScale(0.2, 0.2),
 	BackgroundColor3 = CARD_COLORS.Red,
 	Font = FONT,
@@ -296,7 +298,7 @@ TweenService:Create(
 -- Color picker for wild cards
 local colorPicker = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.42),
+	Position = UDim2.fromScale(0.5, CENTER_Y),
 	Size = UDim2.fromScale(0.5, 0.2),
 	BackgroundColor3 = PANEL_COLOR,
 	Visible = false,
@@ -337,7 +339,7 @@ end
 -- Banner for "UNO!" calls, penalties, and "Time's up!"
 local banner = label({
 	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.42),
+	Position = UDim2.fromScale(0.5, CENTER_Y),
 	Size = UDim2.fromScale(0.7, 0.12),
 	Text = "",
 	TextColor3 = ACCENT,
@@ -415,6 +417,80 @@ local function fly(cardData, fromPos, toPos, fromHeight, toHeight, delayTime, on
 	end)
 end
 
+-- Builds one opponent's chip: fanned card backs, name, and a card-count badge
+local function makeOpponentChip(info, isTurn)
+	local chip = new("Frame", {
+		Size = UDim2.fromScale(0.3, 1),
+		BackgroundColor3 = PANEL_COLOR,
+		Parent = opponentsBar,
+	}, {
+		new("UICorner", { CornerRadius = UDim.new(0.25, 0) }),
+		new("UIStroke", {
+			Color = ACCENT,
+			Thickness = 3,
+			Transparency = isTurn and 0 or 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		}),
+	})
+
+	-- Fan of card backs that grows with their hand (shows up to 7)
+	local fan = new("Frame", {
+		Position = UDim2.fromScale(0.04, 0.12),
+		Size = UDim2.fromScale(0.42, 0.76),
+		BackgroundTransparency = 1,
+		Parent = chip,
+	})
+	local shown = math.min(info.count, 7)
+	for k = 1, shown do
+		local spread = (shown > 1) and (k - 1) / (shown - 1) or 0.5
+		new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.2 + spread * 0.6, 0.5),
+			Size = UDim2.fromScale(1, 1),
+			Rotation = (spread - 0.5) * 30,
+			BackgroundColor3 = CARD_BACK_COLOR,
+			ZIndex = k,
+			Parent = fan,
+		}, {
+			new("UICorner", { CornerRadius = UDim.new(0.15, 0) }),
+			new("UIStroke", { Color = WHITE, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+			new("UIAspectRatioConstraint", { AspectRatio = 2 / 3, DominantAxis = Enum.DominantAxis.Height }),
+		})
+	end
+
+	-- Name
+	label({
+		Position = UDim2.fromScale(0.5, 0.08),
+		Size = UDim2.fromScale(0.46, 0.38),
+		Text = info.name,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = chip,
+	})
+
+	-- Card-count badge (turns red at 1 card)
+	local danger = (info.count == 1)
+	local badge = new("Frame", {
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0.3, 0.4),
+		BackgroundColor3 = danger and CARD_COLORS.Red or WHITE,
+		Parent = chip,
+	}, { new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+	label({
+		Size = UDim2.fromScale(1, 1),
+		Text = tostring(info.count),
+		TextColor3 = danger and WHITE or PANEL_COLOR,
+		Parent = badge,
+	})
+
+	-- Pop the badge when their count changes
+	if lastCounts[info.name] and lastCounts[info.name] ~= info.count then
+		pop(badge, 1.4)
+	end
+	lastCounts[info.name] = info.count
+
+	return chip
+end
+
 local function render()
 	if not state then
 		return
@@ -452,7 +528,7 @@ local function render()
 	local handCount = #(state.hand or {})
 	unoButton.Visible = state.gameOn and handCount > 0 and handCount <= 2 and not state.calledUno
 
-	-- Opponents (name + cards left), current turn highlighted
+	-- Opponents, current turn highlighted
 	for _, child in ipairs(opponentsBar:GetChildren()) do
 		if child:IsA("Frame") then
 			child:Destroy()
@@ -461,27 +537,7 @@ local function render()
 	chipsByName = {}
 	for _, info in ipairs(state.players or {}) do
 		if info.name ~= player.Name then
-			local chip = new("Frame", {
-				Size = UDim2.fromScale(0.25, 1),
-				BackgroundColor3 = PANEL_COLOR,
-				Parent = opponentsBar,
-			}, {
-				new("UICorner", { CornerRadius = UDim.new(0.3, 0) }),
-				new("UIStroke", {
-					Color = ACCENT,
-					Thickness = 3,
-					Transparency = (info.name == state.turnName) and 0 or 1,
-					ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-				}),
-			})
-			label({
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromScale(0.5, 0.5),
-				Size = UDim2.fromScale(0.85, 0.65),
-				Text = info.name .. "  " .. info.count,
-				Parent = chip,
-			})
-			chipsByName[info.name] = chip
+			chipsByName[info.name] = makeOpponentChip(info, info.name == state.turnName)
 		end
 	end
 
