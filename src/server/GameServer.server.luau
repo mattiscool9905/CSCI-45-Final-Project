@@ -8,9 +8,11 @@ local PlayerClass = require(GameMechanics.PlayerClass)
 local OptionalRules = require(GameMechanics.OptionalRules)
 
 local rules = OptionalRules.make()
-local TABLE_SIZE = 4       -- seats per game; empty seats are filled with bots
-local BOT_WAIT = 10        -- seconds to wait for more players before adding bots
-local BOT_THINK_TIME = 1.5 -- seconds a bot "thinks" before moving
+local TABLE_SIZE = 4        -- seats per game; empty seats are filled with bots
+local BOT_WAIT = 10         -- seconds to wait for more players before adding bots
+local BOT_THINK_TIME = 1.5  -- seconds a bot "thinks" before moving
+local UNO_GRACE = 3         -- seconds to call UNO after dropping to 1 card
+local BOT_UNO_CHANCE = 0.85 -- how often bots remember to call UNO
 
 -- RemoteEvents (how clients and the server talk)
 local remotes = Instance.new("Folder")
@@ -25,14 +27,16 @@ end
 
 local PlayCardEvent = makeRemote("PlayCard")     -- client -> server: (cardIndex, chosenColor)
 local DrawCardEvent = makeRemote("DrawCard")     -- client -> server
+local CallUnoEvent = makeRemote("CallUno")       -- client -> server
 local UpdateGameEvent = makeRemote("UpdateGame") -- server -> client: game state
+local AnnounceEvent = makeRemote("Announce")     -- server -> all clients: short banner text
 remotes.Parent = ReplicatedStorage
 
 -- Game state
 local deck = {}
 local topCard = nil
 local activeColor = nil
-local seats = {} -- each seat = { name, player (nil for bot), isBot, data = PlayerClass }
+local seats = {} -- each seat = { name, player (nil for bot), isBot, calledUno, data = PlayerClass }
 local turn = 1
 local direction = 1 -- 1 = forward, -1 = reversed
 local turnId = 0    -- changes every turn so old bot timers know to stop
@@ -59,9 +63,22 @@ local function drawOne()
 	return CardModule.DrawCard(deck)
 end
 
+-- Gives a seat cards (and cancels any UNO call, since they have more cards now)
+local function giveCards(seat, amount)
+	for i = 1, amount do
+		seat.data:addCard(drawOne())
+	end
+	seat.calledUno = false
+end
+
 -- Seat index that is `steps` turns away, following the current direction
 local function nextIndex(steps)
 	return ((turn - 1 + direction * steps) % #seats) + 1
+end
+
+-- Shows a short banner on everyone's screen
+local function announce(text)
+	AnnounceEvent:FireAllClients(text)
 end
 
 -- Sends every real player their own hand plus the shared game info
@@ -75,6 +92,7 @@ local function sendState()
 		local index, seat = findSeat(player)
 		UpdateGameEvent:FireClient(player, {
 			hand = seat and seat.data.cardsInHand or {},
+			calledUno = seat and seat.calledUno or false,
 			topCard = topCard,
 			activeColor = activeColor,
 			turnName = (gameOn and seats[turn]) and seats[turn].name or "",
@@ -86,13 +104,21 @@ local function sendState()
 	end
 end
 
+-- A seat calls UNO (allowed once they're down to 2 cards or fewer)
+local function callUno(seat)
+	if seat.calledUno or seat.data.handCount > 2 then return end
+	seat.calledUno = true
+	announce(seat.name .. ": UNO!")
+	sendState()
+end
+
 -- Makes a seat and deals it a starting hand
 local function makeSeat(name, player)
 	local data = PlayerClass.new(#seats + 1)
 	for _, card in ipairs(CardModule.DealCards(deck, rules.StartingDeal)) do
 		data:addCard(card)
 	end
-	return { name = name, player = player, isBot = (player == nil), data = data }
+	return { name = name, player = player, isBot = (player == nil), calledUno = false, data = data }
 end
 
 local function startGame()
@@ -172,6 +198,17 @@ local function playCard(seat, cardIndex, chosenColor)
 
 	if checkWin(seat) then return end
 
+	-- Down to 1 card without calling UNO? They get a few seconds, then +2
+	if seat.data.handCount == 1 and not seat.calledUno then
+		task.delay(UNO_GRACE, function()
+			if gameOn and seat.data.handCount == 1 and not seat.calledUno then
+				giveCards(seat, 2)
+				announce(seat.name .. " forgot UNO! +2")
+				sendState()
+			end
+		end)
+	end
+
 	local number = card.Number
 	if number == 10 then -- reverse
 		direction = -direction
@@ -180,10 +217,7 @@ local function playCard(seat, cardIndex, chosenColor)
 		endTurn(true)
 	elseif number == 12 or number == 14 then -- +2 or wild +4
 		local victim = seats[nextIndex(1)]
-		local amount = (number == 12) and 2 or 4
-		for i = 1, amount do
-			victim.data:addCard(drawOne())
-		end
+		giveCards(victim, (number == 12) and 2 or 4)
 		endTurn(true)
 	else
 		endTurn(false)
@@ -192,7 +226,7 @@ end
 
 -- Draws a card for a seat, then their turn ends
 local function drawCard(seat)
-	seat.data:addCard(drawOne())
+	giveCards(seat, 1)
 	endTurn(false)
 end
 
@@ -218,6 +252,10 @@ end
 local function botTakeTurn(seat)
 	for i, card in ipairs(seat.data.cardsInHand) do
 		if CardModule.CanPlayCard(card, topCard, activeColor) then
+			-- About to go down to 1 card: bots usually remember to call UNO
+			if seat.data.handCount == 2 and math.random() < BOT_UNO_CHANCE then
+				callUno(seat)
+			end
 			playCard(seat, i, pickColor(seat.data.cardsInHand))
 			return
 		end
@@ -257,6 +295,16 @@ DrawCardEvent.OnServerEvent:Connect(function(player)
 	if index ~= turn then return end
 
 	drawCard(seat)
+end)
+
+-- A real player taps the UNO! button
+CallUnoEvent.OnServerEvent:Connect(function(player)
+	if not gameOn then return end
+
+	local _, seat = findSeat(player)
+	if seat then
+		callUno(seat)
+	end
 end)
 
 -- If someone leaves mid-game, a bot takes over their hand

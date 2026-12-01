@@ -290,6 +290,10 @@ local function render()
 		turnLabel.Text = ""
 	end
 
+	-- UNO! button shows when you're close to winning and haven't called it yet
+	local handCount = #(state.hand or {})
+	unoButton.Visible = state.gameOn and handCount > 0 and handCount <= 2 and not state.calledUno
+
 	-- Opponents (name + cards left), current turn highlighted
 	for _, child in ipairs(opponentsBar:GetChildren()) do
 		if child:IsA("Frame") then
