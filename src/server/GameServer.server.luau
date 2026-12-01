@@ -8,8 +8,9 @@ local PlayerClass = require(GameMechanics.PlayerClass)
 local OptionalRules = require(GameMechanics.OptionalRules)
 
 local rules = OptionalRules.make()
-local BOT_WAIT = 10       -- seconds to wait for a 2nd player before adding a bot
-local BOT_THINK_TIME = 1.5 -- seconds the bot "thinks" before moving
+local TABLE_SIZE = 4       -- seats per game; empty seats are filled with bots
+local BOT_WAIT = 10        -- seconds to wait for more players before adding bots
+local BOT_THINK_TIME = 1.5 -- seconds a bot "thinks" before moving
 
 -- RemoteEvents (how clients and the server talk)
 local remotes = Instance.new("Folder")
@@ -98,13 +99,18 @@ local function startGame()
 	deck = CardModule.ShuffleDeck(CardModule.CreateDeck())
 	seats = {}
 
+	-- Real players sit first (up to the table size)
 	for _, player in ipairs(Players:GetPlayers()) do
-		table.insert(seats, makeSeat(player.Name, player))
+		if #seats < TABLE_SIZE then
+			table.insert(seats, makeSeat(player.Name, player))
+		end
 	end
 
-	-- Only one person? Give them a bot to play against
-	if #seats == 1 then
-		table.insert(seats, makeSeat("Bot", nil))
+	-- Fill the empty seats with bots
+	local botNumber = 1
+	while #seats < TABLE_SIZE do
+		table.insert(seats, makeSeat("Bot " .. botNumber, nil))
+		botNumber += 1
 	end
 
 	-- Starting card has to be a number card (0-9)
@@ -145,7 +151,7 @@ local function checkWin(seat)
 	return false
 end
 
--- Plays a card for a seat (used by both real players and the bot)
+-- Plays a card for a seat (used by both real players and bots)
 local function playCard(seat, cardIndex, chosenColor)
 	local card = seat.data.cardsInHand[cardIndex]
 	if not card or not CardModule.CanPlayCard(card, topCard, activeColor) then
@@ -219,7 +225,7 @@ local function botTakeTurn(seat)
 	drawCard(seat)
 end
 
--- If it's the bot's turn, have it move after a short pause
+-- If it's a bot's turn, have it move after a short pause
 scheduleBot = function()
 	local seat = seats[turn]
 	if not (gameOn and seat and seat.isBot) then return end
@@ -253,33 +259,29 @@ DrawCardEvent.OnServerEvent:Connect(function(player)
 	drawCard(seat)
 end)
 
--- Handle someone leaving mid-game
+-- If someone leaves mid-game, a bot takes over their hand
 Players.PlayerRemoving:Connect(function(player)
-	local index = findSeat(player)
-	if not index then return end
+	local index, seat = findSeat(player)
+	if not seat then return end
 
-	table.remove(seats, index)
+	seat.player = nil
+	seat.isBot = true
+	seat.name = "Bot " .. index
 	if not gameOn then return end
 
+	-- Stop the game if only bots are left
 	local humans = 0
-	for _, seat in ipairs(seats) do
-		if not seat.isBot then
+	for _, s in ipairs(seats) do
+		if not s.isBot then
 			humans += 1
 		end
 	end
-
-	if humans == 0 or #seats < 2 then
+	if humans == 0 then
 		gameOn = false
-		print("Not enough players, game stopped")
-		sendState()
+		print("No players left, game stopped")
 		return
 	end
 
-	if index < turn then
-		turn -= 1
-	elseif turn > #seats then
-		turn = 1
-	end
 	turnId += 1
 	sendState()
 	scheduleBot()
@@ -296,10 +298,10 @@ while true do
 	if not gameOn and #Players:GetPlayers() >= 1 then
 		task.wait(winnerName and 6 or 3) -- short break (longer after a win)
 
-		-- Before the first game, give a 2nd player time to join
+		-- Before the first game, give other players time to join
 		if winnerName == nil then
 			local waited = 0
-			while #Players:GetPlayers() == 1 and waited < BOT_WAIT do
+			while #Players:GetPlayers() < TABLE_SIZE and waited < BOT_WAIT do
 				task.wait(1)
 				waited += 1
 			end
