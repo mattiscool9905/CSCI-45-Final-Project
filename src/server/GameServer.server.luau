@@ -392,9 +392,9 @@ local function playCard(seat, cardIndex, chosenColor, targetSeatIndex)
 end
 
 -- Draws a card for a seat, then their turn ends
-local function drawCard(seat)
+	local function drawCard(seat)
 
-if pendingPenalty > 0 then
+	if pendingPenalty > 0 then
 		giveCards(seat, pendingPenalty)
 		pendingPenalty = 0
 		endTurn(false)
@@ -420,25 +420,7 @@ if pendingPenalty > 0 then
 	end
 
 		if drawnPlay then
-			if rules.DrawToMatch then
-				for i, card in ipairs(seat.data.cardsInHand) do
-					local playable = CardModule.CanPlayCard(card, topCard, activeColor)
-					if pendingPenalty > 0 then
-						playable = playable and (card.Number == 12 or card.Number == 14)
-					end
-					if playable then
-						local targetSeatIndex
-						if card.Number == 7 and rules.SevenZero then
-							targetSeatIndex = nextIndex(1)
-						end
-						playCard(seat, i, pickColor(seat.data.cardsInHand), targetSeatIndex)
-						return
-					end
-				end
-			else
-				return
-			end
-			drawnPlay = false
+			return
 		end
 
 	if rules.DrawToMatch then
@@ -523,7 +505,7 @@ scheduleBot = function()
 		task.delay(TURN_TIME, function()
 			if gameOn and turnId == myTurnId then
 				announce("Time's up!")
-				if rules.MustPlay then
+				if rules.MustPlay or rules.DrawToMatch then
 					for i, card in ipairs(seat.data.cardsInHand) do
 						local playable = CardModule.CanPlayCard(card, topCard, activeColor)
 						if pendingPenalty > 0 then
@@ -538,6 +520,9 @@ scheduleBot = function()
 							return
 						end
 					end
+				elseif drawnCard then
+					drawnCard = false
+					endTurn(false)
 				else
 					drawCard(seat)
 				end
