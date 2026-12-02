@@ -216,13 +216,14 @@ local topCardSlot = new("Frame", {
 	Parent = background,
 })
 
--- Draw pile next to the top card
+-- Draw pile next to the top card (shows "+4", "+6"... when a stack is waiting)
 local drawPile = makeCardBack()
 drawPile.AnchorPoint = Vector2.new(0.5, 0.5)
 drawPile.Position = UDim2.fromScale(0.63, CENTER_Y)
 drawPile.Size = UDim2.fromScale(0.3, 0.3)
 drawPile.AutoButtonColor = true
 drawPile.Parent = background
+local drawPileLabel = drawPile:FindFirstChildOfClass("TextLabel")
 
 -- "Your turn" text
 local turnLabel = label({
@@ -259,132 +260,6 @@ local timerFill = new("Frame", {
 	BackgroundColor3 = ACCENT,
 	Parent = timerBack,
 }, { new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-
-
--- Optional rules list
-local rulesButton = new("TextButton", {
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -12, 0, 64),
-	Size = UDim2.fromOffset(104, 38),
-	BackgroundColor3 = PANEL_COLOR,
-	Font = FONT,
-	Text = "RULES",
-	TextScaled = true,
-	TextColor3 = WHITE,
-	ZIndex = 45,
-	Parent = background,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(0.2, 0) }),
-	new("UIStroke", { Color = WHITE, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
-})
-
-local rulesPanel = new("Frame", {
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -12, 0, 108),
-	Size = UDim2.fromOffset(220, 330),
-	BackgroundColor3 = PANEL_COLOR,
-	Visible = false,
-	ZIndex = 45,
-	Parent = background,
-}, {
-	new("UICorner", { CornerRadius = UDim.new(0.06, 0) }),
-	new("UIStroke", { Color = WHITE, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
-	new("UIListLayout", {
-		Padding = UDim.new(0, 5),
-		HorizontalAlignment = Enum.HorizontalAlignment.Center,
-		SortOrder = Enum.SortOrder.LayoutOrder,
-	}),
-	new("UIPadding", {
-		PaddingTop = UDim.new(0, 8),
-		PaddingBottom = UDim.new(0, 8),
-		PaddingLeft = UDim.new(0, 8),
-		PaddingRight = UDim.new(0, 8),
-	}),
-})
-
-local ruleButtons = {}
-local ruleLabels = {
-	Stacking = "Stacking",
-	JumpIn = "Jump-In",
-	SevenZero = "Seven / Zero",
-	Progressive = "Progressive",
-	ShuffleHands = "Shuffle Hands",
-	DrawToMatch = "Draw to Match",
-	firstWin = "First Win",
-}
-
-for _, ruleName in ipairs({
-	"Stacking", "JumpIn", "SevenZero", "Progressive",
-	"ShuffleHands", "DrawToMatch", "firstWin",
-}) do
-	local button = new("TextButton", {
-		Size = UDim2.new(1, 0, 0, 34),
-		BackgroundColor3 = CARD_BACK_COLOR,
-		Font = FONT,
-		TextScaled = true,
-		TextColor3 = WHITE,
-		Text = ruleLabels[ruleName] .. ": OFF",
-		LayoutOrder = #ruleButtons + 1,
-		ZIndex = 46,
-		Parent = rulesPanel,
-	}, { new("UICorner", { CornerRadius = UDim.new(0.15, 0) }) })
-	ruleButtons[ruleName] = button
-	button.Activated:Connect(function()
-		if state and state.gameOn then return end
-		local current = state and state.rules and state.rules[ruleName]
-		SetRuleEvent:FireServer(ruleName, not current)
-	end)
-end
-
-local dealRow = new("Frame", {
-	Size = UDim2.new(1, 0, 0, 34),
-	BackgroundTransparency = 1,
-	LayoutOrder = 8,
-	ZIndex = 46,
-	Parent = rulesPanel,
-}, { new("UIListLayout", {
-	FillDirection = Enum.FillDirection.Horizontal,
-	HorizontalAlignment = Enum.HorizontalAlignment.Center,
-	Padding = UDim.new(0, 6),
-}) })
-
-local function makeDealButton(text)
-	return new("TextButton", {
-		Size = UDim2.fromOffset(38, 34),
-		BackgroundColor3 = CARD_BACK_COLOR,
-		Font = FONT,
-		TextScaled = true,
-		Text = text,
-		TextColor3 = WHITE,
-		ZIndex = 47,
-		Parent = dealRow,
-	}, { new("UICorner", { CornerRadius = UDim.new(0.15, 0) }) })
-end
-
-local dealMinus = makeDealButton("-")
-local dealLabel = label({
-	Size = UDim2.fromOffset(118, 34),
-	Text = "Starting Deal: 7",
-	TextColor3 = WHITE,
-	ZIndex = 47,
-	Parent = dealRow,
-})
-local dealPlus = makeDealButton("+")
-
-dealMinus.Activated:Connect(function()
-	if state and state.gameOn then return end
-	local value = state and state.rules and state.rules.StartingDeal or 7
-	SetRuleEvent:FireServer("StartingDeal", math.max(5, value - 1))
-end)
-dealPlus.Activated:Connect(function()
-	if state and state.gameOn then return end
-	local value = state and state.rules and state.rules.StartingDeal or 7
-	SetRuleEvent:FireServer("StartingDeal", math.min(10, value + 1))
-end)
-
-rulesButton.Activated:Connect(function()
-	rulesPanel.Visible = not rulesPanel.Visible
-end)
 
 -- Your hand along the bottom
 local handFrame = new("Frame", {
@@ -477,6 +352,7 @@ for _, colorName in ipairs(CardModule.Colors) do
 	end)
 end
 
+-- Picker for who to swap hands with (Seven / Zero rule)
 local swapPicker = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, CENTER_Y),
@@ -624,6 +500,142 @@ local overlaySub = label({
 	Parent = overlay,
 })
 
+-- Optional rules: lives on the Waiting / win screen, since rules can only change between games
+local rulesButton = new("TextButton", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.7),
+	Size = UDim2.fromScale(0.18, 0.08),
+	BackgroundColor3 = PANEL_COLOR,
+	Font = FONT,
+	Text = "RULES",
+	TextScaled = true,
+	TextColor3 = WHITE,
+	Parent = overlay,
+}, {
+	new("UICorner", { CornerRadius = UDim.new(0.25, 0) }),
+	new("UIStroke", { Color = WHITE, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+	new("UIPadding", { PaddingTop = UDim.new(0.18, 0), PaddingBottom = UDim.new(0.18, 0) }),
+})
+
+local rulesPanel = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromScale(0.4, 0.86),
+	BackgroundColor3 = PANEL_COLOR,
+	Visible = false,
+	ZIndex = 5,
+	Parent = overlay,
+}, {
+	new("UICorner", { CornerRadius = UDim.new(0.05, 0) }),
+	new("UIStroke", { Color = WHITE, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+	new("UIListLayout", {
+		Padding = UDim.new(0.012, 0),
+		HorizontalAlignment = Enum.HorizontalAlignment.Center,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
+	new("UIPadding", {
+		PaddingTop = UDim.new(0.03, 0),
+		PaddingBottom = UDim.new(0.03, 0),
+		PaddingLeft = UDim.new(0.05, 0),
+		PaddingRight = UDim.new(0.05, 0),
+	}),
+})
+
+-- Small helper for buttons inside the rules panel
+local function makePanelButton(text, size, order, parent)
+	return new("TextButton", {
+		Size = size,
+		BackgroundColor3 = CARD_BACK_COLOR,
+		Font = FONT,
+		TextScaled = true,
+		TextColor3 = WHITE,
+		Text = text,
+		LayoutOrder = order,
+		Parent = parent,
+	}, {
+		new("UICorner", { CornerRadius = UDim.new(0.2, 0) }),
+		new("UIPadding", { PaddingTop = UDim.new(0.15, 0), PaddingBottom = UDim.new(0.15, 0) }),
+	})
+end
+
+local ruleButtons = {}
+local ruleLabels = {
+	Stacking = "Stacking",
+	JumpIn = "Jump-In",
+	SevenZero = "Seven / Zero",
+	Progressive = "Progressive",
+	ShuffleHands = "Shuffle Hands",
+	DrawToMatch = "Draw to Match",
+	firstWin = "First Win",
+}
+local RULE_ORDER = { "Stacking", "JumpIn", "SevenZero", "Progressive", "ShuffleHands", "DrawToMatch", "firstWin" }
+
+for order, ruleName in ipairs(RULE_ORDER) do
+	local button = makePanelButton(ruleLabels[ruleName] .. ": OFF", UDim2.fromScale(1, 0.09), order, rulesPanel)
+	ruleButtons[ruleName] = button
+	button.Activated:Connect(function()
+		if state and state.gameOn then return end
+		playSound("click")
+		local current = state and state.rules and state.rules[ruleName]
+		SetRuleEvent:FireServer(ruleName, not current)
+	end)
+end
+
+-- Starting hand size: [-]  Starting Deal: 7  [+]
+local dealRow = new("Frame", {
+	Size = UDim2.fromScale(1, 0.09),
+	BackgroundTransparency = 1,
+	LayoutOrder = 8,
+	Parent = rulesPanel,
+}, {
+	new("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		HorizontalAlignment = Enum.HorizontalAlignment.Center,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0.02, 0),
+	}),
+})
+local dealMinus = makePanelButton("-", UDim2.fromScale(0.18, 1), 1, dealRow)
+local dealLabel = label({
+	Size = UDim2.fromScale(0.56, 1),
+	Text = "Starting Deal: 7",
+	LayoutOrder = 2,
+	Parent = dealRow,
+})
+local dealPlus = makePanelButton("+", UDim2.fromScale(0.18, 1), 3, dealRow)
+
+dealMinus.Activated:Connect(function()
+	if state and state.gameOn then return end
+	playSound("click")
+	local value = state and state.rules and state.rules.StartingDeal or 7
+	SetRuleEvent:FireServer("StartingDeal", math.max(5, value - 1))
+end)
+dealPlus.Activated:Connect(function()
+	if state and state.gameOn then return end
+	playSound("click")
+	local value = state and state.rules and state.rules.StartingDeal or 7
+	SetRuleEvent:FireServer("StartingDeal", math.min(10, value + 1))
+end)
+
+-- Done button closes the panel
+local rulesDone = makePanelButton("DONE", UDim2.fromScale(0.5, 0.09), 9, rulesPanel)
+rulesDone.BackgroundColor3 = ACCENT
+rulesDone.TextColor3 = PANEL_COLOR
+
+rulesButton.Activated:Connect(function()
+	playSound("click")
+	rulesPanel.Visible = not rulesPanel.Visible
+	if rulesPanel.Visible then
+		pop(rulesPanel, 0.9)
+	end
+end)
+rulesDone.Activated:Connect(function()
+	playSound("click")
+	rulesPanel.Visible = false
+end)
+
 -- Center of a GUI object, measured from the top-left of the table
 local function centerOf(guiObject)
 	return guiObject.AbsolutePosition + guiObject.AbsoluteSize / 2 - background.AbsolutePosition
@@ -757,9 +769,13 @@ local function winsFor(name)
 	return 0
 end
 
+-- Can this card be played out of turn with the Jump-In rule?
 local function isJumpCard(card)
 	if not state or not state.rules or not state.rules.JumpIn then
 		return false
+	end
+	if (state.pendingPenalty or 0) > 0 then
+		return false -- no jumping in while a +2/+4 stack is waiting
 	end
 	if not card or CardModule.IsWildCard(card) or not state.topCard then
 		return false
@@ -793,8 +809,11 @@ local function render()
 		top.Parent = topCardSlot
 	end
 
-	-- Draw pile only looks active on your turn
+	-- Draw pile only looks active on your turn, and shows a waiting stack
 	drawPile.BackgroundTransparency = state.yourTurn and 0 or 0.5
+	local penalty = state.pendingPenalty or 0
+	drawPileLabel.Text = (penalty > 0) and ("+" .. penalty) or "+"
+	drawPileLabel.TextColor3 = (penalty > 0) and ACCENT or WHITE
 
 	-- Turn text
 	if state.yourTurn then
@@ -815,6 +834,7 @@ local function render()
 	local handCount = #(state.hand or {})
 	unoButton.Visible = state.gameOn and handCount > 0 and handCount <= 2 and not state.calledUno
 
+	-- Rules panel: show current settings (and close it once a game starts)
 	for ruleName, button in pairs(ruleButtons) do
 		local value = state.rules and state.rules[ruleName]
 		button.Text = ruleLabels[ruleName] .. ": " .. ((value == true) and "ON" or "OFF")
@@ -822,6 +842,9 @@ local function render()
 	end
 	local startingDeal = state.rules and state.rules.StartingDeal or 7
 	dealLabel.Text = "Starting Deal: " .. tostring(startingDeal)
+	if state.gameOn then
+		rulesPanel.Visible = false
+	end
 
 	-- Opponents, current turn highlighted
 	for _, child in ipairs(opponentsBar:GetChildren()) do
@@ -859,8 +882,9 @@ local function render()
 		local playable = false
 		if state.yourTurn then
 			playable = CardModule.CanPlayCard(card, state.topCard, state.activeColor)
-			if (state.pendingPenalty or 0) > 0 then
-				playable = card.Number == 12 or card.Number == 14
+			if penalty > 0 then
+				-- Only a +2 or +4 that actually matches can be stacked
+				playable = playable and (card.Number == 12 or card.Number == 14)
 			end
 		elseif isJumpCard(card) then
 			playable = true
@@ -888,8 +912,8 @@ local function render()
 			TweenService:Create(stroke, TweenInfo.new(1.5), { Color = WHITE, Thickness = 3 }):Play()
 		end
 
-		-- Dim cards you can't play on your turn
-		if (state.yourTurn or state.rules and state.rules.JumpIn) and not playable then
+		-- Dim cards you can't play (on your turn, or anytime when Jump-In is on)
+		if (state.yourTurn or (state.rules and state.rules.JumpIn)) and not playable then
 			new("Frame", {
 				Size = UDim2.fromScale(1, 1),
 				BackgroundColor3 = Color3.new(0, 0, 0),
@@ -908,6 +932,8 @@ local function render()
 				return
 			end
 			playSound("click")
+
+			-- Out of turn: Jump-In
 			if not state.yourTurn then
 				if card.Number == 7 and state.rules and state.rules.SevenZero then
 					openSwapPicker(i, true)
@@ -916,6 +942,8 @@ local function render()
 				end
 				return
 			end
+
+			-- Your turn
 			if card.Number == 7 and state.rules and state.rules.SevenZero then
 				openSwapPicker(i, false)
 			elseif CardModule.IsWildCard(card) then
@@ -1040,6 +1068,7 @@ UpdateGameEvent.OnClientEvent:Connect(function(newState)
 	local prev = state
 	state = newState
 
+	-- Close the swap picker if the situation changed before you picked
 	if pendingSwap and prev and (
 		pendingSwap.turnName ~= state.turnName
 		or not prev.topCard
