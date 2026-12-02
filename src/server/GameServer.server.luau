@@ -392,24 +392,33 @@ end
 
 -- Draws a card for a seat, then their turn ends
 local function drawCard(seat)
-	repeat
-		playable = false
-			for i, card in ipairs(seat.data.cardsInHand) do
-				if CardModule.CanPlayCard(card, topCard, activeColor) then
-					playable = true
-					drawnPlay = true
-					break
-				end
-				if i == 
-			end
-		until playable
 
-	if drawnPlay then return end
-
-	if pendingPenalty > 0 then
+if pendingPenalty > 0 then
 		giveCards(seat, pendingPenalty)
 		pendingPenalty = 0
 		endTurn(false)
+		return
+	end
+
+
+	repeat
+		local loop = false
+			for i, card in ipairs(seat.data.cardsInHand) do
+				if CardModule.CanPlayCard(card, topCard, activeColor) then
+					loop = true
+					drawnPlay = true
+					break
+				end
+				if i == #seat.data.cardsInHand then
+					loop = true
+					drawnPlay = false
+					break
+				end
+			end
+		until loop
+
+	if drawnPlay then
+		drawnPlay = false
 		return
 	end
 
@@ -465,7 +474,7 @@ botTakeTurn = function(seat)
 	for i, card in ipairs(seat.data.cardsInHand) do
 		local playable = CardModule.CanPlayCard(card, topCard, activeColor)
 		if pendingPenalty > 0 then
-			playable = card.Number == 12 or card.Number == 14
+			playable = playable and (card.Number == 12 or card.Number == 14)
 		end
 		if playable then
 			-- About to go down to 1 card: bots usually remember to call UNO
