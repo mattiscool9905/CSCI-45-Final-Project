@@ -8,6 +8,7 @@ function Rules.make()
         Progressive = false,  -- only stack +2 or +4
         ShuffleHands = false,  -- new card that mixes all player hands and redistribute equally
         DrawToMatch = false, -- Draw cards until you can play a card
+        MustPlay = true, -- Must play a card if you can
         firstWin = true,  -- first win ends the game
         StartingDeal = 7
     }

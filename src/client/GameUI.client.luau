@@ -566,10 +566,11 @@ local ruleLabels = {
 	SevenZero = "Seven / Zero",
 	Progressive = "Progressive",
 	ShuffleHands = "Shuffle Hands",
+	MustPlay = "Must Play",
 	DrawToMatch = "Draw to Match",
 	firstWin = "First Win",
 }
-local RULE_ORDER = { "Stacking", "JumpIn", "SevenZero", "Progressive", "ShuffleHands", "DrawToMatch", "firstWin" }
+local RULE_ORDER = { "Stacking", "JumpIn", "SevenZero", "Progressive", "ShuffleHands", "MustPlay", "DrawToMatch", "firstWin" }
 
 for order, ruleName in ipairs(RULE_ORDER) do
 	local button = makePanelButton(ruleLabels[ruleName] .. ": OFF", UDim2.fromScale(1, 0.09), order, rulesPanel)

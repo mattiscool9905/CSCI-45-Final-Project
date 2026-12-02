@@ -136,6 +136,7 @@ local function sendState()
 				Progressive = rules.Progressive,
 				ShuffleHands = rules.ShuffleHands,
 				DrawToMatch = rules.DrawToMatch,
+				MustPlay = rules.MustPlay,
 				firstWin = rules.firstWin,
 				StartingDeal = rules.StartingDeal,
 			},
@@ -400,27 +401,45 @@ if pendingPenalty > 0 then
 		return
 	end
 
-
-	repeat
-		local loop = false
-			for i, card in ipairs(seat.data.cardsInHand) do
-				if CardModule.CanPlayCard(card, topCard, activeColor) then
-					loop = true
-					drawnPlay = true
-					break
+	if rules.MustPlay then
+		repeat
+			local loop = false
+				for i, card in ipairs(seat.data.cardsInHand) do
+					if CardModule.CanPlayCard(card, topCard, activeColor) then
+						loop = true
+						drawnPlay = true
+						break
+					end
+					if i == #seat.data.cardsInHand then
+						loop = true
+						drawnPlay = false
+						break
+					end
 				end
-				if i == #seat.data.cardsInHand then
-					loop = true
-					drawnPlay = false
-					break
-				end
-			end
-		until loop
-
-	if drawnPlay then
-		drawnPlay = false
-		return
+			until loop
 	end
+
+		if drawnPlay then
+			if rules.DrawToMatch then
+				for i, card in ipairs(seat.data.cardsInHand) do
+					local playable = CardModule.CanPlayCard(card, topCard, activeColor)
+					if pendingPenalty > 0 then
+						playable = playable and (card.Number == 12 or card.Number == 14)
+					end
+					if playable then
+						local targetSeatIndex
+						if card.Number == 7 and rules.SevenZero then
+							targetSeatIndex = nextIndex(1)
+						end
+						playCard(seat, i, pickColor(seat.data.cardsInHand), targetSeatIndex)
+						return
+					end
+				end
+			else
+				return
+			end
+			drawnPlay = false
+		end
 
 	if rules.DrawToMatch then
 		repeat
@@ -504,8 +523,21 @@ scheduleBot = function()
 		task.delay(TURN_TIME, function()
 			if gameOn and turnId == myTurnId then
 				announce("Time's up!")
-				if drawnPlay then
-					endTurn(false)
+				if rules.MustPlay then
+					for i, card in ipairs(seat.data.cardsInHand) do
+						local playable = CardModule.CanPlayCard(card, topCard, activeColor)
+						if pendingPenalty > 0 then
+							playable = playable and (card.Number == 12 or card.Number == 14)
+						end
+						if playable then
+							local targetSeatIndex
+							if card.Number == 7 and rules.SevenZero then
+								targetSeatIndex = nextIndex(1)
+							end
+							playCard(seat, i, pickColor(seat.data.cardsInHand), targetSeatIndex)
+							return
+						end
+					end
 				else
 					drawCard(seat)
 				end
@@ -588,6 +620,7 @@ SetRuleEvent.OnServerEvent:Connect(function(player, ruleName, value)
 		or ruleName == "Progressive"
 		or ruleName == "ShuffleHands"
 		or ruleName == "DrawToMatch"
+		or ruleName == "MustPlay"
 	then
 		if typeof(value) == "boolean" then
 			rules[ruleName] = value
