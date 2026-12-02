@@ -33,8 +33,4 @@ A multiplayer UNO-inspired card game built in Roblox Studio with Luau, for our C
 1. Install [Rojo](https://rojo.space) 7.7.1 (we use Aftman: run `aftman install`).
 2. Run `rojo serve` in this folder.
 3. Open the place in Roblox Studio and click **Plugins → Rojo → Connect**.
-4. Press **Play**.
-
-## Who did what
-- **Matt:** 
-- **Ethan:**
+4. Press **Play**
