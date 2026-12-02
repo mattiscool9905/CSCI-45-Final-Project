@@ -1,10 +1,9 @@
-local OptionalRules = require(
-    ReplicatedStorage:WaitForChild("Shared"):WaitForChild("OptionalRules")
-)
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local rules = OptionalRules.make()
-local setRule = ReplicatedStorage:WaitForChild("SetRule")
+local SelectRules = {}
 
-button.Activated:Connect(function()
-    setRule:FireServer("Stacking", true)
-end)
+function SelectRules.setRule(setRuleRemote, ruleName, value)
+    if setRuleRemote then
+        setRuleRemote:FireServer(ruleName, value)
+    end
+end
+
+return SelectRules

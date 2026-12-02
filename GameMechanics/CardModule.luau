@@ -19,6 +19,7 @@ Number meanings:
 12: +2
 13: wild
 14: wild +4
+15: Shuffle Hands (custom rule card)
 ]]
 
 -- Makes a card with the same properties used by the game
@@ -33,10 +34,10 @@ end
 
 -- Creates a random card
 -- Keeping this so other scripts can call CreateCard()
-function CardModule.CreateCard()
+function CardModule.CreateCard(includeShuffleHands)
     local colorIndex = math.random(1, #CardModule.Colors)
     local color = CardModule.Colors[colorIndex]
-    local number = math.random(0, 14)
+    local number = math.random(0, includeShuffleHands and 15 or 14)
 
     if number >= 13 then
         color = "Wild"
@@ -45,9 +46,8 @@ function CardModule.CreateCard()
     return MakeCard(color, number)
 end
 
--- Creates a full 108-card deck
--- Each color has one 0 and two of every other card
-function CardModule.CreateDeck()
+-- Creates a full 108-card deck, optionally adding four custom Shuffle Hands cards.
+function CardModule.CreateDeck(includeShuffleHands)
     local deck = {}
 
     for _, color in ipairs(CardModule.Colors) do
@@ -72,6 +72,12 @@ function CardModule.CreateDeck()
     for number = 13, 14 do
         for i = 1, 4 do
             table.insert(deck, MakeCard("Wild", number))
+        end
+    end
+
+    if includeShuffleHands then
+        for i = 1, 4 do
+            table.insert(deck, MakeCard("Wild", 15))
         end
     end
 
@@ -125,7 +131,7 @@ function CardModule.CanPlayCard(card, topCard, activeColor)
     end
 
     -- Wild cards can be played on any color for now
-    if card.Number == 13 or card.Number == 14 then
+    if card.Number >= 13 then
         return true
     end
 
@@ -145,14 +151,13 @@ function CardModule.CanPlayCard(card, topCard, activeColor)
     return false
 end
 
--- Checks for reverse, skip, or +2
--- The effects themselves will be handled in GameLoop
+-- Checks for action and custom Shuffle Hands cards.
 function CardModule.IsSpecialCard(card)
     if not card then
         return false
     end
 
-    return card.Number >= 10 and card.Number <= 12
+    return (card.Number >= 10 and card.Number <= 12) or card.Number == 15
 end
 
 -- Checks if the card is wild or wild +4
@@ -161,7 +166,7 @@ function CardModule.IsWildCard(card)
         return false
     end
 
-    return card.Number == 13 or card.Number == 14
+    return card.Number == 13 or card.Number == 14 or card.Number == 15
 end
 
 -- Updates whether a card can currently be played

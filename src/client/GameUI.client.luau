@@ -9,6 +9,8 @@ local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local PlayCardEvent = remotes:WaitForChild("PlayCard")
 local DrawCardEvent = remotes:WaitForChild("DrawCard")
 local CallUnoEvent = remotes:WaitForChild("CallUno")
+local JumpInEvent = remotes:WaitForChild("JumpIn")
+local SetRuleEvent = remotes:WaitForChild("SetRule")
 local UpdateGameEvent = remotes:WaitForChild("UpdateGame")
 local AnnounceEvent = remotes:WaitForChild("Announce")
 local CardModule = require(ReplicatedStorage:WaitForChild("GameMechanics"):WaitForChild("CardModule"))
@@ -28,7 +30,7 @@ local CARD_COLORS = {
 	Yellow = Color3.fromRGB(253, 216, 53),
 	Wild = Color3.fromRGB(33, 33, 33),
 }
-local SYMBOLS = { [10] = "⇄", [11] = "⊘", [12] = "+2", [13] = "W", [14] = "+4" }
+local SYMBOLS = { [10] = "⇄", [11] = "⊘", [12] = "+2", [13] = "W", [14] = "+4", [15] = "SH" }
 local CENTER_Y = 0.43 -- vertical position of the top card, draw pile, and popups
 local TROPHY = "🏆"
 
@@ -47,6 +49,7 @@ local SOUND_IDS = {
 
 local state = nil            -- latest game state from the server
 local pendingWildIndex = nil -- wild card waiting for a color choice
+local pendingSwap = nil      -- seven card waiting for a swap target
 local chipsByName = {}       -- opponent chips, used as animation targets
 local newCards = {}          -- hand positions of cards you just drew (they glow)
 local lastCounts = {}        -- each opponent's last card count (to pop the badge on change)
@@ -257,6 +260,132 @@ local timerFill = new("Frame", {
 	Parent = timerBack,
 }, { new("UICorner", { CornerRadius = UDim.new(1, 0) }) })
 
+
+-- Optional rules list
+local rulesButton = new("TextButton", {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -12, 0, 64),
+	Size = UDim2.fromOffset(104, 38),
+	BackgroundColor3 = PANEL_COLOR,
+	Font = FONT,
+	Text = "RULES",
+	TextScaled = true,
+	TextColor3 = WHITE,
+	ZIndex = 45,
+	Parent = background,
+}, {
+	new("UICorner", { CornerRadius = UDim.new(0.2, 0) }),
+	new("UIStroke", { Color = WHITE, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+})
+
+local rulesPanel = new("Frame", {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -12, 0, 108),
+	Size = UDim2.fromOffset(220, 330),
+	BackgroundColor3 = PANEL_COLOR,
+	Visible = false,
+	ZIndex = 45,
+	Parent = background,
+}, {
+	new("UICorner", { CornerRadius = UDim.new(0.06, 0) }),
+	new("UIStroke", { Color = WHITE, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+	new("UIListLayout", {
+		Padding = UDim.new(0, 5),
+		HorizontalAlignment = Enum.HorizontalAlignment.Center,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
+	new("UIPadding", {
+		PaddingTop = UDim.new(0, 8),
+		PaddingBottom = UDim.new(0, 8),
+		PaddingLeft = UDim.new(0, 8),
+		PaddingRight = UDim.new(0, 8),
+	}),
+})
+
+local ruleButtons = {}
+local ruleLabels = {
+	Stacking = "Stacking",
+	JumpIn = "Jump-In",
+	SevenZero = "Seven / Zero",
+	Progressive = "Progressive",
+	ShuffleHands = "Shuffle Hands",
+	DrawToMatch = "Draw to Match",
+	firstWin = "First Win",
+}
+
+for _, ruleName in ipairs({
+	"Stacking", "JumpIn", "SevenZero", "Progressive",
+	"ShuffleHands", "DrawToMatch", "firstWin",
+}) do
+	local button = new("TextButton", {
+		Size = UDim2.new(1, 0, 0, 34),
+		BackgroundColor3 = CARD_BACK_COLOR,
+		Font = FONT,
+		TextScaled = true,
+		TextColor3 = WHITE,
+		Text = ruleLabels[ruleName] .. ": OFF",
+		LayoutOrder = #ruleButtons + 1,
+		ZIndex = 46,
+		Parent = rulesPanel,
+	}, { new("UICorner", { CornerRadius = UDim.new(0.15, 0) }) })
+	ruleButtons[ruleName] = button
+	button.Activated:Connect(function()
+		if state and state.gameOn then return end
+		local current = state and state.rules and state.rules[ruleName]
+		SetRuleEvent:FireServer(ruleName, not current)
+	end)
+end
+
+local dealRow = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 34),
+	BackgroundTransparency = 1,
+	LayoutOrder = 8,
+	ZIndex = 46,
+	Parent = rulesPanel,
+}, { new("UIListLayout", {
+	FillDirection = Enum.FillDirection.Horizontal,
+	HorizontalAlignment = Enum.HorizontalAlignment.Center,
+	Padding = UDim.new(0, 6),
+}) })
+
+local function makeDealButton(text)
+	return new("TextButton", {
+		Size = UDim2.fromOffset(38, 34),
+		BackgroundColor3 = CARD_BACK_COLOR,
+		Font = FONT,
+		TextScaled = true,
+		Text = text,
+		TextColor3 = WHITE,
+		ZIndex = 47,
+		Parent = dealRow,
+	}, { new("UICorner", { CornerRadius = UDim.new(0.15, 0) }) })
+end
+
+local dealMinus = makeDealButton("-")
+local dealLabel = label({
+	Size = UDim2.fromOffset(118, 34),
+	Text = "Starting Deal: 7",
+	TextColor3 = WHITE,
+	ZIndex = 47,
+	Parent = dealRow,
+})
+local dealPlus = makeDealButton("+")
+
+dealMinus.Activated:Connect(function()
+	if state and state.gameOn then return end
+	local value = state and state.rules and state.rules.StartingDeal or 7
+	SetRuleEvent:FireServer("StartingDeal", math.max(5, value - 1))
+end)
+dealPlus.Activated:Connect(function()
+	if state and state.gameOn then return end
+	local value = state and state.rules and state.rules.StartingDeal or 7
+	SetRuleEvent:FireServer("StartingDeal", math.min(10, value + 1))
+end)
+
+rulesButton.Activated:Connect(function()
+	rulesPanel.Visible = not rulesPanel.Visible
+end)
+
 -- Your hand along the bottom
 local handFrame = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 1),
@@ -347,6 +476,102 @@ for _, colorName in ipairs(CardModule.Colors) do
 		colorPicker.Visible = false
 	end)
 end
+
+local swapPicker = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, CENTER_Y),
+	Size = UDim2.fromOffset(260, 230),
+	BackgroundColor3 = PANEL_COLOR,
+	Visible = false,
+	ZIndex = 55,
+	Parent = background,
+}, {
+	new("UICorner", { CornerRadius = UDim.new(0.08, 0) }),
+	new("UIStroke", { Color = WHITE, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }),
+	new("UIListLayout", {
+		Padding = UDim.new(0, 6),
+		HorizontalAlignment = Enum.HorizontalAlignment.Center,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
+	new("UIPadding", {
+		PaddingTop = UDim.new(0, 8),
+		PaddingBottom = UDim.new(0, 8),
+		PaddingLeft = UDim.new(0, 8),
+		PaddingRight = UDim.new(0, 8),
+	}),
+})
+
+label({
+	Size = UDim2.new(1, 0, 0, 34),
+	Text = "Choose who to swap hands with",
+	ZIndex = 56,
+	LayoutOrder = 0,
+	Parent = swapPicker,
+})
+
+local cancelSwapButton = new("TextButton", {
+	Size = UDim2.new(1, 0, 0, 32),
+	BackgroundColor3 = CARD_BACK_COLOR,
+	Font = FONT,
+	Text = "Cancel",
+	TextScaled = true,
+	TextColor3 = WHITE,
+	ZIndex = 56,
+	LayoutOrder = 10,
+	Parent = swapPicker,
+}, { new("UICorner", { CornerRadius = UDim.new(0.15, 0) }) })
+
+local function openSwapPicker(cardIndex, isJumpIn)
+	pendingSwap = {
+		cardIndex = cardIndex,
+		isJumpIn = isJumpIn,
+		turnName = state.turnName,
+	}
+	for _, child in ipairs(swapPicker:GetChildren()) do
+		if child:IsA("TextButton") and child ~= cancelSwapButton then
+			child:Destroy()
+		end
+	end
+
+	local optionOrder = 1
+	for targetIndex, info in ipairs(state.players or {}) do
+		if info.name ~= player.Name and not info.multiWinners then
+			local selectedTargetIndex = targetIndex
+			local targetButton = new("TextButton", {
+				Size = UDim2.new(1, 0, 0, 34),
+				BackgroundColor3 = CARD_BACK_COLOR,
+				Font = FONT,
+				Text = "Swap with " .. info.name,
+				TextScaled = true,
+				TextColor3 = WHITE,
+				ZIndex = 56,
+				LayoutOrder = optionOrder,
+				Parent = swapPicker,
+			}, { new("UICorner", { CornerRadius = UDim.new(0.15, 0) }) })
+			optionOrder += 1
+
+			targetButton.Activated:Connect(function()
+				if not pendingSwap then return end
+				playSound("click")
+				if pendingSwap.isJumpIn then
+					JumpInEvent:FireServer(pendingSwap.cardIndex, nil, selectedTargetIndex)
+				else
+					PlayCardEvent:FireServer(pendingSwap.cardIndex, nil, selectedTargetIndex)
+				end
+				pendingSwap = nil
+				swapPicker.Visible = false
+			end)
+		end
+	end
+
+	swapPicker.Visible = true
+	pop(swapPicker, 0.9)
+end
+
+cancelSwapButton.Activated:Connect(function()
+	pendingSwap = nil
+	swapPicker.Visible = false
+end)
 
 -- Banner for "UNO!" calls, penalties, and "Time's up!"
 local banner = label({
@@ -532,6 +757,23 @@ local function winsFor(name)
 	return 0
 end
 
+local function isJumpCard(card)
+	if not state or not state.rules or not state.rules.JumpIn then
+		return false
+	end
+	if not card or CardModule.IsWildCard(card) or not state.topCard then
+		return false
+	end
+
+	if card.Color == state.topCard.Color and card.Number == state.topCard.Number then
+		return true
+	end
+	if state.topCard.Number < 13 and card.Number == state.topCard.Number then
+		return card.Color == state.activeColor
+	end
+	return false
+end
+
 local function render()
 	if not state then
 		return
@@ -573,6 +815,14 @@ local function render()
 	local handCount = #(state.hand or {})
 	unoButton.Visible = state.gameOn and handCount > 0 and handCount <= 2 and not state.calledUno
 
+	for ruleName, button in pairs(ruleButtons) do
+		local value = state.rules and state.rules[ruleName]
+		button.Text = ruleLabels[ruleName] .. ": " .. ((value == true) and "ON" or "OFF")
+		button.BackgroundColor3 = (value == true) and CARD_COLORS.Green or CARD_BACK_COLOR
+	end
+	local startingDeal = state.rules and state.rules.StartingDeal or 7
+	dealLabel.Text = "Starting Deal: " .. tostring(startingDeal)
+
 	-- Opponents, current turn highlighted
 	for _, child in ipairs(opponentsBar:GetChildren()) do
 		if child:IsA("Frame") then
@@ -606,7 +856,15 @@ local function render()
 	handLayout.Padding = UDim.new(0, spacing)
 
 	for i, card in ipairs(hand) do
-		local playable = state.yourTurn and CardModule.CanPlayCard(card, state.topCard, state.activeColor)
+		local playable = false
+		if state.yourTurn then
+			playable = CardModule.CanPlayCard(card, state.topCard, state.activeColor)
+			if (state.pendingPenalty or 0) > 0 then
+				playable = card.Number == 12 or card.Number == 14
+			end
+		elseif isJumpCard(card) then
+			playable = true
+		end
 
 		local slot = new("Frame", {
 			Size = UDim2.new(0, cardWidth, 1, 0),
@@ -631,7 +889,7 @@ local function render()
 		end
 
 		-- Dim cards you can't play on your turn
-		if state.yourTurn and not playable then
+		if (state.yourTurn or state.rules and state.rules.JumpIn) and not playable then
 			new("Frame", {
 				Size = UDim2.fromScale(1, 1),
 				BackgroundColor3 = Color3.new(0, 0, 0),
@@ -644,11 +902,23 @@ local function render()
 		button.Activated:Connect(function()
 			colorPicker.Visible = false
 			pendingWildIndex = nil
+			swapPicker.Visible = false
+			pendingSwap = nil
 			if not playable then
 				return
 			end
 			playSound("click")
-			if CardModule.IsWildCard(card) then
+			if not state.yourTurn then
+				if card.Number == 7 and state.rules and state.rules.SevenZero then
+					openSwapPicker(i, true)
+				else
+					JumpInEvent:FireServer(i)
+				end
+				return
+			end
+			if card.Number == 7 and state.rules and state.rules.SevenZero then
+				openSwapPicker(i, false)
+			elseif CardModule.IsWildCard(card) then
 				pendingWildIndex = i
 				colorPicker.Visible = true
 				pop(colorPicker, 0.8)
@@ -769,6 +1039,18 @@ end)
 UpdateGameEvent.OnClientEvent:Connect(function(newState)
 	local prev = state
 	state = newState
+
+	if pendingSwap and prev and (
+		pendingSwap.turnName ~= state.turnName
+		or not prev.topCard
+		or not state.topCard
+		or prev.topCard.Color ~= state.topCard.Color
+		or prev.topCard.Number ~= state.topCard.Number
+		or prev.activeColor ~= state.activeColor
+	) then
+		pendingSwap = nil
+		swapPicker.Visible = false
+	end
 
 	if not state.yourTurn then
 		pendingWildIndex = nil

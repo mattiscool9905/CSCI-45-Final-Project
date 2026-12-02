@@ -31,6 +31,8 @@ local DrawCardEvent = makeRemote("DrawCard")     -- client -> server
 local CallUnoEvent = makeRemote("CallUno")       -- client -> server
 local UpdateGameEvent = makeRemote("UpdateGame") -- server -> client: game state
 local AnnounceEvent = makeRemote("Announce")     -- server -> all clients: short banner text
+local SetRuleEvent = makeRemote("SetRule")       -- client -> server: (ruleName, value)
+local JumpInEvent = makeRemote("JumpIn")         -- client -> server: (cardIndex, chosenColor)
 remotes.Parent = ReplicatedStorage
 
 -- Game state
@@ -44,6 +46,7 @@ local turnId = 0       -- changes every turn so old timers know to stop
 local turnDeadline = 0 -- server time when the current turn runs out
 local gameOn = false
 local winnerName = nil
+local pendingPenalty = 0	-- Adds +2's / +4's for stacking/
 
 local scheduleBot -- defined further down
 
@@ -60,7 +63,7 @@ end
 -- Draws one card, making a fresh deck if it runs out
 local function drawOne()
 	if #deck == 0 then
-		deck = CardModule.ShuffleDeck(CardModule.CreateDeck())
+		deck = CardModule.ShuffleDeck(CardModule.CreateDeck(rules.ShuffleHands))
 	end
 	return CardModule.DrawCard(deck)
 end
@@ -75,7 +78,13 @@ end
 
 -- Seat index that is `steps` turns away, following the current direction
 local function nextIndex(steps)
-	return ((turn - 1 + direction * steps) % #seats) + 1
+	local index = turn
+	for i = 1, steps do
+		repeat
+			index = ((index - 1 + direction) % #seats) + 1
+		until not seats[index] or not seats[index].multiWinners
+	end
+	return index
 end
 
 -- Starts a fresh turn: new id (cancels old timers) and a new deadline
@@ -93,7 +102,11 @@ end
 local function sendState()
 	local summary = {}
 	for _, seat in ipairs(seats) do
-		table.insert(summary, { name = seat.name, count = seat.data.handCount })
+		table.insert(summary, {
+			name = seat.name,
+			count = seat.multiWinners and 0 or seat.data.handCount,
+			multiWinners = seat.multiWinners,
+		})
 	end
 
 	for _, player in ipairs(Players:GetPlayers()) do
@@ -110,6 +123,17 @@ local function sendState()
 			players = summary,
 			gameOn = gameOn,
 			winner = winnerName,
+			pendingPenalty = pendingPenalty,
+			rules = {
+				Stacking = rules.Stacking,
+				JumpIn = rules.JumpIn,
+				SevenZero = rules.SevenZero,
+				Progressive = rules.Progressive,
+				ShuffleHands = rules.ShuffleHands,
+				DrawToMatch = rules.DrawToMatch,
+				firstWin = rules.firstWin,
+				StartingDeal = rules.StartingDeal,
+			},
 		})
 	end
 end
@@ -128,11 +152,11 @@ local function makeSeat(name, player)
 	for _, card in ipairs(CardModule.DealCards(deck, rules.StartingDeal)) do
 		data:addCard(card)
 	end
-	return { name = name, player = player, isBot = (player == nil), calledUno = false, data = data }
+	return { name = name, player = player, isBot = (player == nil), calledUno = false, multiWinners = false, data = data }
 end
 
 local function startGame()
-	deck = CardModule.ShuffleDeck(CardModule.CreateDeck())
+	deck = CardModule.ShuffleDeck(CardModule.CreateDeck(rules.ShuffleHands))
 	seats = {}
 
 	-- Real players sit first (up to the table size)
@@ -159,6 +183,7 @@ local function startGame()
 	activeColor = topCard.Color
 	turn = 1
 	direction = 1
+	pendingPenalty = 0
 	newTurn()
 	winnerName = nil
 	gameOn = true
@@ -178,20 +203,131 @@ end
 
 local function checkWin(seat)
 	if seat.data.handCount == 0 then
-		gameOn = false
-		winnerName = seat.name
-		print(winnerName, "wins!")
+		if rules.firstWin then
+			gameOn = false
+			winnerName = seat.name
+			print(winnerName, "wins!")
+			sendState()
+			return true
+		end
+
+		seat.multiWinners = true
+		announce(seat.name .. " has won!")
+
+		local remaining = {}
+		for _, other in ipairs(seats) do
+			if not other.multiWinners then
+				table.insert(remaining, other)
+			end
+		end
+
+		if #remaining == 1 then
+			gameOn = false
+			winnerName = remaining[1].name
+			print(winnerName, "wins!")
+			sendState()
+			return true
+		end
+
+		turn = nextIndex(1)
+		newTurn()
 		sendState()
+		scheduleBot()
 		return true
 	end
 	return false
 end
 
+local function swapHands(seat, target)
+	if not target or target == seat or target.multiWinners then
+		return false
+	end
+
+	seat.data.cardsInHand, target.data.cardsInHand =
+		target.data.cardsInHand, seat.data.cardsInHand
+	seat.data.handCount = #seat.data.cardsInHand
+	target.data.handCount = #target.data.cardsInHand
+	seat.calledUno = false
+	target.calledUno = false
+	announce(seat.name .. " swapped hands with " .. target.name .. "!")
+	return true
+end
+
+local function rotateHands()
+	local activeSeats = {}
+	for _, seat in ipairs(seats) do
+		if not seat.multiWinners then
+			table.insert(activeSeats, seat)
+		end
+	end
+	if #activeSeats < 2 then return end
+
+	local originalHands = {}
+	for i, seat in ipairs(activeSeats) do
+		originalHands[i] = seat.data.cardsInHand
+	end
+
+	for i, seat in ipairs(activeSeats) do
+		local sourceIndex = ((i - 1 - direction) % #activeSeats) + 1
+		seat.data.cardsInHand = originalHands[sourceIndex]
+		seat.data.handCount = #seat.data.cardsInHand
+		seat.calledUno = false
+	end
+	announce("Hands rotated!")
+end
+
+local function shuffleHands()
+	local allCards = {}
+	local activeSeats = {}
+	for _, seat in ipairs(seats) do
+		if not seat.multiWinners then
+			table.insert(activeSeats, seat)
+			for _, card in ipairs(seat.data.cardsInHand) do
+				table.insert(allCards, card)
+			end
+			seat.data.cardsInHand = {}
+		end
+	end
+
+	allCards = CardModule.ShuffleDeck(allCards)
+	for i, card in ipairs(allCards) do
+		local seat = activeSeats[((i - 1) % #activeSeats) + 1]
+		table.insert(seat.data.cardsInHand, card)
+	end
+	for _, seat in ipairs(activeSeats) do
+		seat.data.handCount = #seat.data.cardsInHand
+		seat.calledUno = false
+	end
+	announce("Hands shuffled!")
+end
+
 -- Plays a card for a seat (used by both real players and bots)
-local function playCard(seat, cardIndex, chosenColor)
+local function playCard(seat, cardIndex, chosenColor, targetSeatIndex)
 	local card = seat.data.cardsInHand[cardIndex]
 	if not card or not CardModule.CanPlayCard(card, topCard, activeColor) then
 		return
+	end
+
+	if pendingPenalty > 0 and card.Number ~= 12 and card.Number ~= 14 then
+		return
+	end
+
+	local swapTarget
+	if card.Number == 7 and rules.SevenZero then
+		if targetSeatIndex == nil and seat.isBot then
+			targetSeatIndex = nextIndex(1)
+		end
+		if typeof(targetSeatIndex) ~= "number"
+			or targetSeatIndex % 1 ~= 0
+			or targetSeatIndex < 1
+			or targetSeatIndex > #seats
+		then
+			return
+		end
+		swapTarget = seats[targetSeatIndex]
+		if not swapTarget or swapTarget == seat or swapTarget.multiWinners then
+			return
+		end
 	end
 
 	-- Wild cards need a color picked
@@ -226,9 +362,23 @@ local function playCard(seat, cardIndex, chosenColor)
 	elseif number == 11 then -- skip
 		endTurn(true)
 	elseif number == 12 or number == 14 then -- +2 or wild +4
-		local victim = seats[nextIndex(1)]
-		giveCards(victim, (number == 12) and 2 or 4)
-		endTurn(true)
+		if rules.Stacking or rules.Progressive or pendingPenalty > 0 then
+			pendingPenalty += (number == 12) and 2 or 4
+			endTurn(false)
+		else
+			local victim = seats[nextIndex(1)]
+			giveCards(victim, (number == 12) and 2 or 4)
+			endTurn(true)
+		end
+	elseif number == 0 and rules.SevenZero then
+		rotateHands()
+		endTurn(false)
+	elseif number == 7 and rules.SevenZero then
+		if not swapHands(seat, swapTarget) then return end
+		endTurn(false)
+	elseif number == 15 and rules.ShuffleHands then
+		shuffleHands()
+		endTurn(false)
 	else
 		endTurn(false)
 	end
@@ -236,7 +386,30 @@ end
 
 -- Draws a card for a seat, then their turn ends
 local function drawCard(seat)
-	giveCards(seat, 1)
+	if pendingPenalty > 0 then
+		giveCards(seat, pendingPenalty)
+		pendingPenalty = 0
+		endTurn(false)
+		return
+	end
+
+	if rules.DrawToMatch then
+		local playable = false
+		repeat
+			giveCards(seat, 1)
+			playable = false
+			for _, card in ipairs(seat.data.cardsInHand) do
+				if CardModule.CanPlayCard(card, topCard, activeColor) then
+					playable = true
+					break
+				end
+			end
+		until playable
+	end
+
+	if not rules.DrawToMatch then
+		giveCards(seat, 1)
+	end
 	endTurn(false)
 end
 
@@ -261,7 +434,11 @@ end
 -- Bot plays the first card that fits, otherwise draws
 local function botTakeTurn(seat)
 	for i, card in ipairs(seat.data.cardsInHand) do
-		if CardModule.CanPlayCard(card, topCard, activeColor) then
+		local playable = CardModule.CanPlayCard(card, topCard, activeColor)
+		if pendingPenalty > 0 then
+			playable = card.Number == 12 or card.Number == 14
+		end
+		if playable then
 			-- About to go down to 1 card: bots usually remember to call UNO
 			if seat.data.handCount == 2 and math.random() < BOT_UNO_CHANCE then
 				callUno(seat)
@@ -296,14 +473,14 @@ scheduleBot = function()
 end
 
 -- A real player tries to play a card
-PlayCardEvent.OnServerEvent:Connect(function(player, cardIndex, chosenColor)
+PlayCardEvent.OnServerEvent:Connect(function(player, cardIndex, chosenColor, targetSeatIndex)
 	if not gameOn then return end
 	if typeof(cardIndex) ~= "number" then return end
 
 	local index, seat = findSeat(player)
 	if index ~= turn then return end -- not your turn
 
-	playCard(seat, cardIndex, chosenColor)
+	playCard(seat, cardIndex, chosenColor, targetSeatIndex)
 end)
 
 -- A real player draws a card
@@ -324,6 +501,58 @@ CallUnoEvent.OnServerEvent:Connect(function(player)
 	if seat then
 		callUno(seat)
 	end
+end)
+
+-- A real player jumps in by playing an exact color-and-number match out of turn.
+JumpInEvent.OnServerEvent:Connect(function(player, cardIndex, chosenColor, targetSeatIndex)
+	if not gameOn or not rules.JumpIn then return end
+	if typeof(cardIndex) ~= "number" then return end
+
+	local index, seat = findSeat(player)
+	if not index or seat.multiWinners or index == turn then return end
+
+	local card = seat.data.cardsInHand[cardIndex]
+	if not card or CardModule.IsWildCard(card) or not topCard then return end
+	if card.Color ~= topCard.Color or card.Number ~= topCard.Number then
+		if topCard.Number < 13 and card.Number == topCard.Number then
+			if card.Color == activeColor then
+				-- Same number and active color also qualifies for Jump-In.
+			else
+				return
+			end
+		else
+			return
+		end
+	end
+
+	turn = index
+	playCard(seat, cardIndex, chosenColor, targetSeatIndex)
+end)
+
+SetRuleEvent.OnServerEvent:Connect(function(player, ruleName, value)
+	if gameOn or typeof(ruleName) ~= "string" then return end
+
+	if ruleName == "StartingDeal" then
+		if typeof(value) == "number" and value >= 5 and value <= 10 then
+			rules.StartingDeal = math.floor(value)
+		end
+	elseif ruleName == "firstWin" then
+		if typeof(value) == "boolean" then
+			rules.firstWin = value
+		end
+	elseif ruleName == "Stacking"
+		or ruleName == "JumpIn"
+		or ruleName == "SevenZero"
+		or ruleName == "Progressive"
+		or ruleName == "ShuffleHands"
+		or ruleName == "DrawToMatch"
+	then
+		if typeof(value) == "boolean" then
+			rules[ruleName] = value
+		end
+	end
+
+	sendState()
 end)
 
 -- If someone leaves mid-game, a bot takes over their hand
