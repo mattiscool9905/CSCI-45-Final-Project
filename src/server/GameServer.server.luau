@@ -47,8 +47,11 @@ local turnDeadline = 0 -- server time when the current turn runs out
 local gameOn = false
 local winnerName = nil
 local pendingPenalty = 0	-- Adds +2's / +4's for stacking/
+local drawnCard = nil	-- can play this card once drawn if it canBePlayed
+local drawnPlay = false		-- Limits player actions
 
 local scheduleBot -- defined further down
+local botTakeTurn -- defined further down
 
 -- Finds which seat a real player is sitting in
 local function findSeat(player)
@@ -71,7 +74,8 @@ end
 -- Gives a seat cards (and cancels any UNO call, since they have more cards now)
 local function giveCards(seat, amount)
 	for i = 1, amount do
-		seat.data:addCard(drawOne())
+		drawnCard = drawOne()
+		seat.data:addCard(drawnCard)
 	end
 	seat.calledUno = false
 end
@@ -90,6 +94,7 @@ end
 -- Starts a fresh turn: new id (cancels old timers) and a new deadline
 local function newTurn()
 	turnId += 1
+	drawnPlay = false
 	turnDeadline = workspace:GetServerTimeNow() + TURN_TIME
 end
 
@@ -338,6 +343,7 @@ local function playCard(seat, cardIndex, chosenColor, targetSeatIndex)
 		activeColor = card.Color
 	end
 
+	drawnPlay = false
 	table.remove(seat.data.cardsInHand, cardIndex)
 	seat.data.handCount = #seat.data.cardsInHand
 	topCard = card
@@ -386,6 +392,20 @@ end
 
 -- Draws a card for a seat, then their turn ends
 local function drawCard(seat)
+	repeat
+		playable = false
+			for i, card in ipairs(seat.data.cardsInHand) do
+				if CardModule.CanPlayCard(card, topCard, activeColor) then
+					playable = true
+					drawnPlay = true
+					break
+				end
+				if i == 
+			end
+		until playable
+
+	if drawnPlay then return end
+
 	if pendingPenalty > 0 then
 		giveCards(seat, pendingPenalty)
 		pendingPenalty = 0
@@ -394,23 +414,32 @@ local function drawCard(seat)
 	end
 
 	if rules.DrawToMatch then
-		local playable = false
 		repeat
 			giveCards(seat, 1)
-			playable = false
-			for _, card in ipairs(seat.data.cardsInHand) do
-				if CardModule.CanPlayCard(card, topCard, activeColor) then
-					playable = true
-					break
-				end
-			end
-		until playable
+		until drawnCard and CardModule.CanPlayCard(drawnCard, topCard, activeColor)
 	end
 
 	if not rules.DrawToMatch then
 		giveCards(seat, 1)
 	end
-	endTurn(false)
+
+	drawnCard.canBePlayed = CardModule.CanPlayCard(drawnCard, topCard, activeColor)
+
+	if drawnCard.canBePlayed then
+		drawnPlay = true
+		announce(seat.name .. " drew a card and can play it!")
+		sendState()
+		if seat.isBot then
+			local myTurnId = turnId
+			task.delay(BOT_THINK_TIME, function()
+				if gameOn and turnId == myTurnId and seats[turn] == seat then
+					botTakeTurn(seat)
+				end
+			end)
+		end
+	else
+		endTurn(false)
+	end
 end
 
 -- Bot picks the color it has the most of
@@ -432,7 +461,7 @@ local function pickColor(hand)
 end
 
 -- Bot plays the first card that fits, otherwise draws
-local function botTakeTurn(seat)
+botTakeTurn = function(seat)
 	for i, card in ipairs(seat.data.cardsInHand) do
 		local playable = CardModule.CanPlayCard(card, topCard, activeColor)
 		if pendingPenalty > 0 then
@@ -466,7 +495,11 @@ scheduleBot = function()
 		task.delay(TURN_TIME, function()
 			if gameOn and turnId == myTurnId then
 				announce("Time's up!")
-				drawCard(seat)
+				if drawnPlay then
+					endTurn(false)
+				else
+					drawCard(seat)
+				end
 			end
 		end)
 	end
