@@ -26,29 +26,29 @@ local function makeRemote(name)
 	return remote
 end
 
-local PlayCardEvent = makeRemote("PlayCard")     -- client -> server: (cardIndex, chosenColor)
+local PlayCardEvent = makeRemote("PlayCard")     -- client -> server: (cardIndex, chosenColor, targetSeatIndex)
 local DrawCardEvent = makeRemote("DrawCard")     -- client -> server
 local CallUnoEvent = makeRemote("CallUno")       -- client -> server
 local UpdateGameEvent = makeRemote("UpdateGame") -- server -> client: game state
 local AnnounceEvent = makeRemote("Announce")     -- server -> all clients: short banner text
 local SetRuleEvent = makeRemote("SetRule")       -- client -> server: (ruleName, value)
-local JumpInEvent = makeRemote("JumpIn")         -- client -> server: (cardIndex, chosenColor)
+local JumpInEvent = makeRemote("JumpIn")         -- client -> server: (cardIndex, chosenColor, targetSeatIndex)
 remotes.Parent = ReplicatedStorage
 
 -- Game state
 local deck = {}
 local topCard = nil
 local activeColor = nil
-local seats = {} -- each seat = { name, player (nil for bot), isBot, calledUno, data = PlayerClass }
+local seats = {} -- each seat = { name, player (nil for bot), isBot, calledUno, multiWinners, data = PlayerClass }
 local turn = 1
-local direction = 1    -- 1 = forward, -1 = reversed
-local turnId = 0       -- changes every turn so old timers know to stop
-local turnDeadline = 0 -- server time when the current turn runs out
+local direction = 1       -- 1 = forward, -1 = reversed
+local turnId = 0          -- changes every turn so old timers know to stop
+local turnDeadline = 0    -- server time when the current turn runs out
 local gameOn = false
 local winnerName = nil
-local pendingPenalty = 0	-- Adds +2's / +4's for stacking/
-local drawnCard = nil	-- can play this card once drawn if it canBePlayed
-local drawnPlay = false		-- Limits player actions
+local pendingPenalty = 0  -- stacked +2 / +4 cards waiting for the next player
+local drawnCard = nil     -- the card the current player just drew
+local drawnPlay = false   -- true when the current player drew a card they can play
 
 local scheduleBot -- defined further down
 local botTakeTurn -- defined further down
@@ -71,13 +71,27 @@ local function drawOne()
 	return CardModule.DrawCard(deck)
 end
 
--- Gives a seat cards (and cancels any UNO call, since they have more cards now)
+-- Gives a seat cards (and cancels any UNO call, since they have more cards now).
+-- Returns the last card given
 local function giveCards(seat, amount)
+	local card
 	for i = 1, amount do
-		drawnCard = drawOne()
-		seat.data:addCard(drawnCard)
+		card = drawOne()
+		seat.data:addCard(card)
 	end
 	seat.calledUno = false
+	return card
+end
+
+-- How many seats are still playing (not finished)
+local function activeSeatCount()
+	local count = 0
+	for _, seat in ipairs(seats) do
+		if not seat.multiWinners then
+			count += 1
+		end
+	end
+	return count
 end
 
 -- Seat index that is `steps` turns away, following the current direction
@@ -95,6 +109,7 @@ end
 local function newTurn()
 	turnId += 1
 	drawnPlay = false
+	drawnCard = nil
 	turnDeadline = workspace:GetServerTimeNow() + TURN_TIME
 end
 
@@ -142,6 +157,32 @@ local function sendState()
 			},
 		})
 	end
+end
+
+-- Checks if a card can be played right now by the player whose turn it is
+local function canPlayNow(card)
+	if not CardModule.CanPlayCard(card, topCard, activeColor) then
+		return false
+	end
+	-- With a penalty stacked up, only another +2 or +4 can be played
+	if pendingPenalty > 0 and card.Number ~= 12 and card.Number ~= 14 then
+		return false
+	end
+	-- After drawing, only the drawn card can be played
+	if drawnPlay and card ~= drawnCard then
+		return false
+	end
+	return true
+end
+
+-- Index of the first card in a hand that can be played right now (or nil)
+local function findPlayable(hand)
+	for i, card in ipairs(hand) do
+		if canPlayNow(card) then
+			return i
+		end
+	end
+	return nil
 end
 
 -- A seat calls UNO (allowed once they're down to 2 cards or fewer)
@@ -207,48 +248,45 @@ local function endTurn(skipNext)
 	scheduleBot()
 end
 
+-- Checks if a seat just emptied their hand. Returns true if it handled the turn
 local function checkWin(seat)
-	if seat.data.handCount == 0 then
-		if rules.firstWin then
-			gameOn = false
-			winnerName = seat.name
-			print(winnerName, "wins!")
-			sendState()
-			return true
-		end
-
-		seat.multiWinners = true
-		announce(seat.name .. " has won!")
-
-		local remaining = {}
-		for _, other in ipairs(seats) do
-			if not other.multiWinners then
-				table.insert(remaining, other)
-			end
-		end
-
-		if #remaining == 1 then
-			gameOn = false
-			winnerName = remaining[1].name
-			print(winnerName, "wins!")
-			sendState()
-			return true
-		end
-
-		turn = nextIndex(1)
-		newTurn()
-		sendState()
-		scheduleBot()
-		return true
-	end
-	return false
-end
-
-local function swapHands(seat, target)
-	if not target or target == seat or target.multiWinners then
+	if seat.data.handCount > 0 then
 		return false
 	end
 
+	if rules.firstWin then
+		gameOn = false
+		winnerName = seat.name
+		print(winnerName, "wins!")
+		sendState()
+		return true
+	end
+
+	-- Multiple winners: this seat is done, everyone else keeps playing
+	seat.multiWinners = true
+	announce(seat.name .. " has won!")
+
+	local remaining = {}
+	for _, other in ipairs(seats) do
+		if not other.multiWinners then
+			table.insert(remaining, other)
+		end
+	end
+
+	if #remaining == 1 then
+		gameOn = false
+		winnerName = remaining[1].name
+		print(winnerName, "wins!")
+		sendState()
+		return true
+	end
+
+	endTurn(false)
+	return true
+end
+
+-- Seven: two seats trade hands
+local function swapHands(seat, target)
 	seat.data.cardsInHand, target.data.cardsInHand =
 		target.data.cardsInHand, seat.data.cardsInHand
 	seat.data.handCount = #seat.data.cardsInHand
@@ -256,9 +294,9 @@ local function swapHands(seat, target)
 	seat.calledUno = false
 	target.calledUno = false
 	announce(seat.name .. " swapped hands with " .. target.name .. "!")
-	return true
 end
 
+-- Zero: every hand moves one seat over in the direction of play
 local function rotateHands()
 	local activeSeats = {}
 	for _, seat in ipairs(seats) do
@@ -282,6 +320,7 @@ local function rotateHands()
 	announce("Hands rotated!")
 end
 
+-- Shuffle Hands card: every card in play is mixed and dealt back out evenly
 local function shuffleHands()
 	local allCards = {}
 	local activeSeats = {}
@@ -307,17 +346,15 @@ local function shuffleHands()
 	announce("Hands shuffled!")
 end
 
--- Plays a card for a seat (used by both real players and bots)
+-- Plays a card for a seat (used by real players and bots).
+-- Returns true if the card was played
 local function playCard(seat, cardIndex, chosenColor, targetSeatIndex)
 	local card = seat.data.cardsInHand[cardIndex]
-	if not card or not CardModule.CanPlayCard(card, topCard, activeColor) then
-		return
+	if not card or not canPlayNow(card) then
+		return false
 	end
 
-	if pendingPenalty > 0 and card.Number ~= 12 and card.Number ~= 14 then
-		return
-	end
-
+	-- Seven: check the swap target before anything changes
 	local swapTarget
 	if card.Number == 7 and rules.SevenZero then
 		if targetSeatIndex == nil and seat.isBot then
@@ -328,33 +365,36 @@ local function playCard(seat, cardIndex, chosenColor, targetSeatIndex)
 			or targetSeatIndex < 1
 			or targetSeatIndex > #seats
 		then
-			return
+			return false
 		end
 		swapTarget = seats[targetSeatIndex]
-		if not swapTarget or swapTarget == seat or swapTarget.multiWinners then
-			return
+		if swapTarget == seat or swapTarget.multiWinners then
+			return false
 		end
 	end
 
 	-- Wild cards need a color picked
 	if CardModule.IsWildCard(card) then
-		if not table.find(CardModule.Colors, chosenColor) then return end
+		if not table.find(CardModule.Colors, chosenColor) then
+			return false
+		end
 		activeColor = chosenColor
 	else
 		activeColor = card.Color
 	end
 
-	drawnPlay = false
 	table.remove(seat.data.cardsInHand, cardIndex)
 	seat.data.handCount = #seat.data.cardsInHand
 	topCard = card
 
-	if checkWin(seat) then return end
+	if checkWin(seat) then
+		return true
+	end
 
 	-- Down to 1 card without calling UNO? They get a few seconds, then +2
 	if seat.data.handCount == 1 and not seat.calledUno then
 		task.delay(UNO_GRACE, function()
-			if gameOn and seat.data.handCount == 1 and not seat.calledUno then
+			if gameOn and table.find(seats, seat) and seat.data.handCount == 1 and not seat.calledUno then
 				giveCards(seat, 2)
 				announce(seat.name .. " forgot UNO! +2")
 				sendState()
@@ -365,23 +405,23 @@ local function playCard(seat, cardIndex, chosenColor, targetSeatIndex)
 	local number = card.Number
 	if number == 10 then -- reverse
 		direction = -direction
-		endTurn(#seats == 2) -- with 2 players, reverse works like skip
+		endTurn(activeSeatCount() == 2) -- with 2 players left, reverse works like skip
 	elseif number == 11 then -- skip
 		endTurn(true)
 	elseif number == 12 or number == 14 then -- +2 or wild +4
+		local amount = (number == 12) and 2 or 4
 		if rules.Stacking or rules.Progressive or pendingPenalty > 0 then
-			pendingPenalty += (number == 12) and 2 or 4
+			pendingPenalty += amount
 			endTurn(false)
 		else
-			local victim = seats[nextIndex(1)]
-			giveCards(victim, (number == 12) and 2 or 4)
+			giveCards(seats[nextIndex(1)], amount)
 			endTurn(true)
 		end
 	elseif number == 0 and rules.SevenZero then
 		rotateHands()
 		endTurn(false)
 	elseif number == 7 and rules.SevenZero then
-		if not swapHands(seat, swapTarget) then return end
+		swapHands(seat, swapTarget)
 		endTurn(false)
 	elseif number == 15 and rules.ShuffleHands then
 		shuffleHands()
@@ -389,11 +429,13 @@ local function playCard(seat, cardIndex, chosenColor, targetSeatIndex)
 	else
 		endTurn(false)
 	end
+	return true
 end
 
--- Draws a card for a seat, then their turn ends
-	local function drawCard(seat)
-
+-- Draws for a seat. If the drawn card can be played they may play it,
+-- otherwise their turn ends
+local function drawCard(seat)
+	-- Stacked +2/+4 penalty: take all the cards and lose the turn
 	if pendingPenalty > 0 then
 		giveCards(seat, pendingPenalty)
 		pendingPenalty = 0
@@ -401,52 +443,29 @@ end
 		return
 	end
 
-	if rules.MustPlay then
-		repeat
-			local loop = false
-				for i, card in ipairs(seat.data.cardsInHand) do
-					if CardModule.CanPlayCard(card, topCard, activeColor) then
-						loop = true
-						drawnPlay = true
-						break
-					end
-					if i == #seat.data.cardsInHand then
-						loop = true
-						drawnPlay = false
-						break
-					end
-				end
-			until loop
-	end
+	-- Only one draw per turn
+	if drawnPlay then return end
 
-		if drawnPlay then
-			return
-		end
+	-- Must Play: no drawing while holding a card that fits
+	if rules.MustPlay and findPlayable(seat.data.cardsInHand) then return end
 
 	if rules.DrawToMatch then
+		-- Keep drawing until a card fits
 		repeat
-			giveCards(seat, 1)
-		until drawnCard and CardModule.CanPlayCard(drawnCard, topCard, activeColor)
+			drawnCard = giveCards(seat, 1)
+		until CardModule.CanPlayCard(drawnCard, topCard, activeColor)
+	else
+		drawnCard = giveCards(seat, 1)
 	end
 
-	if not rules.DrawToMatch then
-		giveCards(seat, 1)
-	end
-
-	drawnCard.canBePlayed = CardModule.CanPlayCard(drawnCard, topCard, activeColor)
-
-	if drawnCard.canBePlayed then
+	if CardModule.CanPlayCard(drawnCard, topCard, activeColor) then
+		-- The drawn card fits, so this seat gets a fresh timer to play it
 		drawnPlay = true
 		announce(seat.name .. " drew a card and can play it!")
+		turnId += 1
+		turnDeadline = workspace:GetServerTimeNow() + TURN_TIME
 		sendState()
-		if seat.isBot then
-			local myTurnId = turnId
-			task.delay(BOT_THINK_TIME, function()
-				if gameOn and turnId == myTurnId and seats[turn] == seat then
-					botTakeTurn(seat)
-				end
-			end)
-		end
+		scheduleBot()
 	else
 		endTurn(false)
 	end
@@ -470,26 +489,42 @@ local function pickColor(hand)
 	return best
 end
 
--- Bot plays the first card that fits, otherwise draws
-botTakeTurn = function(seat)
-	for i, card in ipairs(seat.data.cardsInHand) do
-		local playable = CardModule.CanPlayCard(card, topCard, activeColor)
-		if pendingPenalty > 0 then
-			playable = playable and (card.Number == 12 or card.Number == 14)
-		end
-		if playable then
-			-- About to go down to 1 card: bots usually remember to call UNO
-			if seat.data.handCount == 2 and math.random() < BOT_UNO_CHANCE then
-				callUno(seat)
-			end
-			playCard(seat, i, pickColor(seat.data.cardsInHand))
-			return
-		end
+-- Plays the first card that fits (for bots, or a player whose time ran out).
+-- Returns true if a card was played
+local function autoPlay(seat)
+	local index = findPlayable(seat.data.cardsInHand)
+	if not index then
+		return false
 	end
-	drawCard(seat)
+
+	local card = seat.data.cardsInHand[index]
+	local targetSeatIndex
+	if card.Number == 7 and rules.SevenZero then
+		targetSeatIndex = nextIndex(1)
+	end
+	return playCard(seat, index, pickColor(seat.data.cardsInHand), targetSeatIndex)
 end
 
--- Bots move after a short pause; real players auto-draw if their time runs out
+-- Bot plays the first card that fits, otherwise draws
+botTakeTurn = function(seat)
+	-- About to go down to 1 card: bots usually remember to call UNO
+	if seat.data.handCount == 2
+		and findPlayable(seat.data.cardsInHand)
+		and math.random() < BOT_UNO_CHANCE
+	then
+		callUno(seat)
+	end
+
+	if autoPlay(seat) then return end
+
+	if drawnPlay then
+		endTurn(false) -- safety net: never leave the table stuck
+	else
+		drawCard(seat)
+	end
+end
+
+-- Bots move after a short pause; real players get moved along if their time runs out
 scheduleBot = function()
 	local seat = seats[turn]
 	if not (gameOn and seat) then return end
@@ -503,29 +538,18 @@ scheduleBot = function()
 		end)
 	else
 		task.delay(TURN_TIME, function()
-			if gameOn and turnId == myTurnId then
-				announce("Time's up!")
-				if rules.MustPlay or rules.DrawToMatch then
-					for i, card in ipairs(seat.data.cardsInHand) do
-						local playable = CardModule.CanPlayCard(card, topCard, activeColor)
-						if pendingPenalty > 0 then
-							playable = playable and (card.Number == 12 or card.Number == 14)
-						end
-						if playable then
-							local targetSeatIndex
-							if card.Number == 7 and rules.SevenZero then
-								targetSeatIndex = nextIndex(1)
-							end
-							playCard(seat, i, pickColor(seat.data.cardsInHand), targetSeatIndex)
-							return
-						end
-					end
-				elseif drawnCard then
-					drawnCard = false
+			if not (gameOn and turnId == myTurnId) then return end
+			announce("Time's up!")
+
+			if pendingPenalty > 0 then
+				drawCard(seat) -- take the stacked penalty
+			elseif drawnPlay then
+				-- Drew a playable card but didn't play it
+				if not (rules.MustPlay and autoPlay(seat)) then
 					endTurn(false)
-				else
-					drawCard(seat)
 				end
+			elseif not (rules.MustPlay and autoPlay(seat)) then
+				drawCard(seat)
 			end
 		end)
 	end
@@ -562,7 +586,7 @@ CallUnoEvent.OnServerEvent:Connect(function(player)
 	end
 end)
 
--- A real player jumps in by playing an exact color-and-number match out of turn.
+-- A real player jumps in by playing a matching card out of turn
 JumpInEvent.OnServerEvent:Connect(function(player, cardIndex, chosenColor, targetSeatIndex)
 	if not gameOn or not rules.JumpIn then return end
 	if typeof(cardIndex) ~= "number" then return end
@@ -572,22 +596,23 @@ JumpInEvent.OnServerEvent:Connect(function(player, cardIndex, chosenColor, targe
 
 	local card = seat.data.cardsInHand[cardIndex]
 	if not card or CardModule.IsWildCard(card) or not topCard then return end
-	if card.Color ~= topCard.Color or card.Number ~= topCard.Number then
-		if topCard.Number < 13 and card.Number == topCard.Number then
-			if card.Color == activeColor then
-				-- Same number and active color also qualifies for Jump-In.
-			else
-				return
-			end
-		else
-			return
-		end
-	end
 
+	-- Needs the same color and number as the top card
+	-- (or the same number in the color currently in play)
+	local exactMatch = card.Color == topCard.Color and card.Number == topCard.Number
+	local activeMatch = topCard.Number < 13 and card.Number == topCard.Number and card.Color == activeColor
+	if not (exactMatch or activeMatch) then return end
+
+	-- Take the turn; give it back if the play doesn't go through
+	local previousTurn, previousDrawnPlay, previousDrawnCard = turn, drawnPlay, drawnCard
 	turn = index
-	playCard(seat, cardIndex, chosenColor, targetSeatIndex)
+	drawnPlay = false
+	if not playCard(seat, cardIndex, chosenColor, targetSeatIndex) then
+		turn, drawnPlay, drawnCard = previousTurn, previousDrawnPlay, previousDrawnCard
+	end
 end)
 
+-- A player changes a house rule (only between games)
 SetRuleEvent.OnServerEvent:Connect(function(player, ruleName, value)
 	if gameOn or typeof(ruleName) ~= "string" then return end
 
@@ -595,11 +620,8 @@ SetRuleEvent.OnServerEvent:Connect(function(player, ruleName, value)
 		if typeof(value) == "number" and value >= 5 and value <= 10 then
 			rules.StartingDeal = math.floor(value)
 		end
-	elseif ruleName == "firstWin" then
-		if typeof(value) == "boolean" then
-			rules.firstWin = value
-		end
-	elseif ruleName == "Stacking"
+	elseif ruleName == "firstWin"
+		or ruleName == "Stacking"
 		or ruleName == "JumpIn"
 		or ruleName == "SevenZero"
 		or ruleName == "Progressive"
@@ -627,8 +649,8 @@ Players.PlayerRemoving:Connect(function(player)
 
 	-- Stop the game if only bots are left
 	local humans = 0
-	for _, s in ipairs(seats) do
-		if not s.isBot then
+	for _, other in ipairs(seats) do
+		if not other.isBot then
 			humans += 1
 		end
 	end
@@ -638,9 +660,12 @@ Players.PlayerRemoving:Connect(function(player)
 		return
 	end
 
-	newTurn()
+	-- If it was their turn, the bot takes it over
+	if index == turn then
+		newTurn()
+		scheduleBot()
+	end
 	sendState()
-	scheduleBot()
 end)
 
 -- New players get the current state once they load in
